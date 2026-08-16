@@ -11,6 +11,17 @@
         "moduleResolution": "bundler",
         "noUnusedLocals": false,
         "noUnusedParameters": false,
+        "baseUrl": ".",
+        "paths": {
+            "@/*": ["src/*"],
+            "@components/*": ["src/components/*"],
+            "@layouts/*": ["src/layouts/*"],
+            "@pages/*": ["src/pages/*"],
+            "@modules/*": ["src/modules/*"],
+            "@content/*": ["src/content/*"],
+            "@styles/*": ["src/styles/*"],
+            "@assets/*": ["src/assets/*"]
+        },
         "plugins": [
             {
                 "name": "@astrojs/ts-plugin"

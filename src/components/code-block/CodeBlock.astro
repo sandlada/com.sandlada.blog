@@ -1,0 +1,47 @@
+---
+interface Props {
+  html?: string;
+  css?: string;
+  js?: string;
+  height?: string;
+}
+
+const { html = '', css = '', js = '', height = '200px' } = Astro.props;
+
+// 組合完整的 HTML 結構
+const source = `
+  <!DOCTYPE html>
+  <html>
+    <head>
+      <style>
+        body { font-family: system-ui, sans-serif; padding: 1rem; margin: 0; color: #333; }
+        ${css}
+      </style>
+    </head>
+    <body>
+      ${html}
+      <script>
+        // 捕獲 Console 輸出並回傳（可選）
+        try {
+          ${js}
+        } catch (err) {
+          document.body.innerHTML += '<pre style="color:red;">' + err.toString() + '</pre>';
+        }
+      </script>
+    </body>
+  </html>
+`;
+---
+
+<div class="vanilla-preview-container border border-gray-700 rounded-lg my-6 overflow-hidden">
+  <div class="bg-gray-800 text-gray-300 px-4 py-1 text-xs font-mono border-b border-gray-700">
+    Result Preview
+  </div>
+  <iframe
+    srcdoc={source}
+    style={{ height }}
+    class="w-full bg-white border-0"
+    sandbox="allow-scripts"
+    loading="lazy"
+  ></iframe>
+</div>
