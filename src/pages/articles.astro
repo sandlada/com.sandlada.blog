@@ -1,22 +1,19 @@
 ---
-import PageMeta from "@sandlada/astro-page-meta"
-import RootHTMLLayout from "../layouts/RootHTMLLayout.astro"
-import { Article } from "../modules/article/Article"
-import SearchBar from "../components/search-bar/SearchBar.astro"
-import NavigationBar from "../components/navigation/NavigationBar.astro"
-import NavigationRail from "../components/navigation/NavigationRail.astro"
-import PageHeader from "../components/page-header/PageHeader.astro"
-import NavigationablePageLayout from "../layouts/NavigationablePageLayout.astro"
-import PageFooter from "../components/page-footer/PageFooter.astro"
-import BlogIcon from "../../public/blog-icon.svg"
-import WebsiteCover from "../../public/website-cover.png"
+import PageMeta from '@sandlada/astro-page-meta';
+import BlogIcon from '../../public/blog-icon.svg';
+import WebsiteCover from '../../public/website-cover.png';
+import NavigationBar from '../components/navigation/NavigationBar.astro';
+import NavigationRail from '../components/navigation/NavigationRail.astro';
+import PageFooter from '../components/page-footer/PageFooter.astro';
+import PageHeader from '../components/page-header/PageHeader.astro';
+import SearchBar from '../components/search-bar/SearchBar.astro';
+import NavigationablePageLayout from '../layouts/NavigationablePageLayout.astro';
+import RootHTMLLayout from '../layouts/RootHTMLLayout.astro';
+import { Article } from '../modules/article/Article';
 
+const articles = (await Article.GetAllArticles()).filter((article) => article.data.status.isVisible);
 
-const articles = (await Article.GetAllArticles()).filter(
-    (article) => article.data.status.isVisible,
-)
-
-const canonicalUrl = new URL(Astro.url.pathname, Astro.site)
+const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
 ---
 
 <RootHTMLLayout lang="zh-Hant">
@@ -45,59 +42,23 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site)
             <PageHeader />
             <SearchBar id="search-bar" />
             <div id="search-view"></div>
-            <PageFooter></PageFooter>
+            <PageFooter />
         </div>
     </NavigationablePageLayout>
-</RootHTMLLayout>
 
-<!-- Render Articles -->
-<script is:inline define:vars={{ articles }}>
-    /**
-     *
-     * @param host {HTMLElement}
-     * @param articles {Array<{
-     *      body: string
-     *      collection: string
-     *      data: {
-     *          category: string[]
-     *          order: number
-     *          related: string[]
-     *          references: Array<{ id?: string; url?: string }>
-     *          meta: {
-     *              title: string
-     *              author: string
-     *              description: string
-     *              keywords: Array<string>
-     *              createdAt: Date
-     *              publishedAt: Date
-     *              updatedAt: Date
-     *              language: string
-     *          }
-     *          hasOverview: boolean
-     *          overview: string | null
-     *          status: {
-     *              isDraft: boolean
-     *              isVisible: boolean
-     *              isFeatured: boolean
-     *          }
-     *          hasCover: boolean
-     *          cover: {
-     *              image: unknown | null
-     *              alt: string | null
-     *          }
-     *      }
-     *      id: string
-     *      slug: string
-     * }>}
-     */
-    const renderArticles = (host, articles) => {
+    <!-- Render Articles -->
+    <script is:inline define:vars={{ articles }} slot="after-body">
         /**
-         * @param article {{
+         *
+         * @param host {HTMLElement}
+         * @param articles {Array<{
          *      body: string
          *      collection: string
          *      data: {
          *          category: string[]
          *          order: number
+         *          related: string[]
+         *          references: Array<{ id?: string; url?: string }>
          *          meta: {
          *              title: string
          *              author: string
@@ -109,7 +70,7 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site)
          *              language: string
          *          }
          *          hasOverview: boolean
-         *          overview?: string | null
+         *          overview: string | null
          *          status: {
          *              isDraft: boolean
          *              isVisible: boolean
@@ -123,138 +84,196 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site)
          *      }
          *      id: string
          *      slug: string
-         * }}
+         * }>}
          */
-        const createArticle = (article) => {
-            const container = document.createElement("a")
-            container.href = `/article/${article.data.id}/`
-            container.classList.add("article-show-item")
-            container.tabIndex = 0
+        const renderArticles = (host, articles) => {
+            /**
+             * @param article {{
+             *      body: string
+             *      collection: string
+             *      data: {
+             *          category: string[]
+             *          order: number
+             *          meta: {
+             *              title: string
+             *              author: string
+             *              description: string
+             *              keywords: Array<string>
+             *              createdAt: Date
+             *              publishedAt: Date
+             *              updatedAt: Date
+             *              language: string
+             *          }
+             *          hasOverview: boolean
+             *          overview?: string | null
+             *          status: {
+             *              isDraft: boolean
+             *              isVisible: boolean
+             *              isFeatured: boolean
+             *          }
+             *          hasCover: boolean
+             *          cover: {
+             *              image: unknown | null
+             *              alt: string | null
+             *          }
+             *      }
+             *      id: string
+             *      slug: string
+             * }}
+             */
+            const createArticle = (article) => {
+                const container = document.createElement('a');
+                container.href = `/article/${article.data.id}/`;
+                container.classList.add('article-show-item');
+                container.tabIndex = 0;
 
-            const title = document.createElement("h3")
-            title.textContent = article.data.meta.title
-            title.classList.add("title")
-            const desc = document.createElement("p")
-            desc.textContent = article.data.meta.description
-            desc.classList.add("description")
-            const author = document.createElement("p")
-            author.textContent = article.data.meta.author
-            author.classList.add("author")
-            const tags = article.data.meta.keywords
-                .map((key) => ({
-                    key: key,
-                    element: document.createElement("span"),
-                }))
-                .map((e) => {
-                    e.element.textContent = e.key
-                    return e.element
-                })
-                .reduce((p, c) => {
-                    p.appendChild(c)
-                    return p
-                }, document.createElement("div"))
-            tags.classList.add("tags")
+                const title = document.createElement('h3');
+                title.textContent = article.data.meta.title;
+                title.classList.add('title');
+                const desc = document.createElement('p');
+                desc.textContent = article.data.meta.description;
+                desc.classList.add('description');
+                const author = document.createElement('p');
+                author.textContent = article.data.meta.author;
+                author.classList.add('author');
+                const tags = article.data.meta.keywords
+                    .map((key) => ({
+                        key: key,
+                        element: document.createElement('span'),
+                    }))
+                    .map((e) => {
+                        e.element.textContent = e.key;
+                        return e.element;
+                    })
+                    .reduce((p, c) => {
+                        p.appendChild(c);
+                        return p;
+                    }, document.createElement('div'));
+                tags.classList.add('tags');
 
-            container.appendChild(title)
-            container.appendChild(desc)
-            container.appendChild(author)
-            container.appendChild(tags)
-            container.appendChild(document.createElement("mdc-focus-ring"))
-            return container
-        }
+                container.appendChild(title);
+                container.appendChild(desc);
+                container.appendChild(author);
+                container.appendChild(tags);
+                container.appendChild(document.createElement('mdc-focus-ring'));
+                return container;
+            };
 
-        articles
-            .map((article) => createArticle(article))
-            .forEach((e) => {
-                host.append(e)
-            })
-    }
-    /**
-     *
-     * @param view {HTMLElement}
-     */
-    const emptyArticles = (view) => {
-        view.replaceChildren()
-    }
-
-    document.addEventListener("DOMContentLoaded", () => {
+            articles
+                .map((article) => createArticle(article))
+                .forEach((e) => {
+                    host.append(e);
+                });
+        };
         /**
-         * @type {HTMLInputElement | null}
+         *
+         * @param view {HTMLElement}
          */
-        const bar = document.querySelector(`#search-bar`)
-        /**
-         * @type {HTMLElement | null}
-         */
-        const view = document.querySelector(`#search-view`)
+        const emptyArticles = (view) => {
+            view.replaceChildren();
+        };
 
-        if (!bar || !view) {
-            return
-        }
+        const initArticlesPage = () => {
+            /**
+             * @type {HTMLInputElement | null}
+             */
+            const bar = document.querySelector(`#search-bar`);
+            /**
+             * @type {HTMLElement | null}
+             */
+            const view = document.querySelector(`#search-view`);
 
-        let pass = true
-        bar.addEventListener("input", (e) => {
-            e.stopPropagation()
-            e.stopImmediatePropagation()
-
-            if (!pass) {
-                return
+            if (!bar || !view) {
+                return;
             }
 
-            pass = false
+            if (bar.dataset.bound !== 'true') {
+                bar.dataset.bound = 'true';
 
-            const value = e.target.value
+                let pass = true;
+                bar.addEventListener('input', (e) => {
+                    e.stopPropagation();
+                    e.stopImmediatePropagation();
 
-            let queriedArticles
-            if (value.length === 0 || value === "") {
-                queriedArticles = articles
-            } else {
-                queriedArticles = articles.filter((article) => {
-                    if (
-                        article.data.meta.title.indexOf(value) !== -1 ||
-                        article.data.meta.description.indexOf(value) !== -1 ||
-                        article.data.meta.keywords.join("").indexOf(value) !==
-                            -1 ||
-                        article.data.meta.author.indexOf(value) !== -1 ||
-                        article.body.indexOf(value) !== -1 ||
-                        article.data.meta.publishedAt.indexOf(value) !== -1
-                    ) {
-                        return true
+                    if (!pass) {
+                        return;
                     }
-                    return false
-                })
+
+                    pass = false;
+
+                    const value = e.detail?.value ?? e.target?.value ?? '';
+
+                    let queriedArticles;
+                    if (value.length === 0 || value === '') {
+                        queriedArticles = articles;
+                    } else {
+                        queriedArticles = articles.filter((article) => {
+                            if (
+                                article.data.meta.title.indexOf(value) !== -1 ||
+                                article.data.meta.description.indexOf(value) !== -1 ||
+                                article.data.meta.keywords.join('').indexOf(value) !== -1 ||
+                                article.data.meta.author.indexOf(value) !== -1 ||
+                                article.body.indexOf(value) !== -1 ||
+                                article.data.meta.publishedAt.indexOf(value) !== -1
+                            ) {
+                                return true;
+                            }
+                            return false;
+                        });
+                    }
+
+                    view.dispatchEvent(
+                        new CustomEvent('update-search-view', {
+                            bubbles: false,
+                            cancelable: false,
+                            composed: false,
+                            detail: {
+                                articles: queriedArticles,
+                            },
+                        }),
+                    );
+
+                    pass = true;
+                });
+
+                view.addEventListener('update-search-view', (e) => {
+                    emptyArticles(view);
+                    renderArticles(view, e.detail.articles);
+                });
             }
 
-            view.dispatchEvent(
-                new CustomEvent("update-search-view", {
-                    bubbles: false,
-                    cancelable: false,
-                    composed: false,
-                    detail: {
-                        articles: queriedArticles,
-                    },
-                }),
-            )
+            if (view.children.length === 0) {
+                renderArticles(view, articles);
+            }
+        };
 
-            pass = true
-        })
+        window.__initArticlesPage = initArticlesPage;
+        if (!window.__articlesPageLoadBound) {
+            window.__articlesPageLoadBound = true;
+            document.addEventListener('astro:page-load', () => {
+                window.__initArticlesPage?.();
+            });
+        }
 
-        view.addEventListener("update-search-view", (e) => {
-            emptyArticles(view)
-            renderArticles(view, e.detail.articles)
-        })
-
-        renderArticles(view, articles)
-    })
-</script>
+        initArticlesPage();
+    </script>
+</RootHTMLLayout>
 
 <style is:global>
     @reference "tailwindcss";
     @reference "../styles/global.css";
 
+    mdc-search-bar {
+        position: sticky;
+        top: 24px;
+        z-index: 1;
+    }
+
     #search-view {
+        position: relative;
         display: grid;
         gap: 8px;
-        margin-top: 24px;
+        z-index: 0;
     }
 
     .article-show-item {
