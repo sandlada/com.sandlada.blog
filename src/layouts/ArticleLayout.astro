@@ -32,7 +32,7 @@ const {
             category,
             cover,
             hasOverview,
-            meta: { author, description, keywords, language, title, createdAt, updatedAt, publishedAt },
+            meta: { author, authors, description, keywords, language, title, createdAt, updatedAt, publishedAt },
             overview,
             order,
             hasCover,
@@ -86,10 +86,12 @@ const jsonLd = {
     headline: title,
     description: description,
     image: hasCover ? cover.image!.src : WebsiteCover.src,
-    author: {
-        '@type': 'Person',
-        name: author,
-    },
+    author: authors.length > 1
+        ? authors.map((name) => ({ '@type': 'Person', name }))
+        : {
+              '@type': 'Person',
+              name: authors[0] ?? author,
+          },
     publisher: {
         '@type': 'Organization',
         name: "Kai Orion's Blog",
@@ -106,7 +108,7 @@ const jsonLd = {
     <PageMeta
         slot="head"
         title={`${title} - Kai Orion's Blog`}
-        author={author}
+        author={authors.join(', ')}
         description={description}
         keywords={keywords.join(', ')}
         applicationName="Kai Orion's Blog"
@@ -115,7 +117,7 @@ const jsonLd = {
         ogLocale={getOgLocale(language)}
         ogType="article"
         ogArticleTag={keywords}
-        ogArticleAuthor={author}
+        ogArticleAuthor={authors[0] ?? author}
         ogArticlePublishedTime={publishedAt.toISOString()}
         ogArticleModifiedTime={updatedAt.toISOString()}
         robots={isVisible ? 'index, follow' : 'noindex, follow'}
@@ -143,6 +145,12 @@ const jsonLd = {
 
         <div class="article">
             <article class="article-content" id="article-wrapper">
+                <div id="article-authors" class="article-authors">
+                    <mdc-avatar-group stack-order="end-on-top" max="4" hover-expand>
+                        {authors.map((creator) => <mdc-avatar name={creator} title={creator} auto-color />)}
+                    </mdc-avatar-group>
+                    <span class="article-authors-names label-large">{authors.join(', ')}</span>
+                </div>
                 <Content />
             </article>
             <nav class="article-outline">
@@ -242,6 +250,12 @@ const jsonLd = {
             return;
         }
 
+        const authorsContainer = document.getElementById('article-authors');
+        const firstHeading = article.querySelector('h1');
+        if (authorsContainer && firstHeading && firstHeading.nextElementSibling !== authorsContainer) {
+            firstHeading.insertAdjacentElement('afterend', authorsContainer);
+        }
+
         // Wrap table into an div
         tables.forEach((table) => {
             if (table.parentElement?.classList.contains('table-wrapper')) {
@@ -295,9 +309,22 @@ const jsonLd = {
         box-sizing: border-box;
         margin-bottom: 32px;
 
-        & > h1:first-of-type + p {
+        & > h1:first-of-type + p,
+        & > h1:first-of-type + .article-authors + p {
             color: var(--md-sys-color-on-surface-variant);
             font-style: italic;
+        }
+
+        .article-authors {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 12px;
+            margin-block: 16px 24px;
+        }
+
+        .article-authors-names {
+            color: var(--md-sys-color-on-surface-variant);
         }
 
         h1 {
