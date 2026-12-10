@@ -29,7 +29,7 @@ const { headings } = Astro.props
 </div>
 
 <script>
-    document.addEventListener('DOMContentLoaded', () => {
+    document.addEventListener('astro:page-load', () => {
         const button = document.querySelector(`#article-heading-expand-button`) as HTMLButtonElement | null
         const buttonLabel = button?.querySelector(`#article-heading-expand-button-label`) as HTMLElement | null
         const contentWrapper = document.querySelector(`#article-heading-content-wrapper`) as HTMLElement | null

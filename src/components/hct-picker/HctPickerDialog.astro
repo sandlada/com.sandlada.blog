@@ -53,7 +53,7 @@ const VariantMapping = [
     import { Hct, TonalPalette, hexFromArgb } from '@material/material-color-utilities';
     import { select, update } from '@sandlada/document-context';
 
-    document.addEventListener('DOMContentLoaded', async () => {
+    const initHctPickerDialog = async () => {
         await Promise.all([
             customElements.whenDefined('mdc-slider'),
             customElements.whenDefined('mdc-select'),
@@ -61,9 +61,11 @@ const VariantMapping = [
         ]);
 
         /**
-         * @type {HTMLFormElement}
+         * @type {HTMLFormElement | null}
          */
         const form = document.querySelector('#hct-picker-dialog-form');
+        if (!form || form.dataset.bound === 'true') return;
+        form.dataset.bound = 'true';
 
         /** @type {any} */
         const hSlider = form.querySelector('mdc-slider[name="h"]');
@@ -242,20 +244,32 @@ const VariantMapping = [
 
         updateColor(true);
         updateSliderAndPreviewHiddenAttribute();
-    });
+    };
+
+    window.__initHctPickerDialog = initHctPickerDialog;
+    if (!window.__hctPickerDialogPageLoadBound) {
+        window.__hctPickerDialogPageLoadBound = true;
+        document.addEventListener('astro:page-load', () => {
+            window.__initHctPickerDialog?.();
+        });
+    }
+
+    initHctPickerDialog();
 </script>
 
 <script is:inline>
-    document.addEventListener('DOMContentLoaded', () => {
-        /**
-         * @type {HTMLElement}
-         */
-        const dialog = document.getElementById('hct-picker-dialog');
+    (() => {
+        if (window.__hctPickerDialogOpenRegistered) return;
+        window.__hctPickerDialogOpenRegistered = true;
 
         document.addEventListener('hct-picker-dialog:open', () => {
-            dialog.show();
+            /**
+             * @type {any}
+             */
+            const dialog = document.getElementById('hct-picker-dialog');
+            dialog?.show();
         });
-    });
+    })();
 </script>
 
 <style>

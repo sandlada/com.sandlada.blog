@@ -7,15 +7,26 @@ import PaletteS from '@material-design-icons/svg/round/palette.svg?raw'
 </mdc-icon-button>
 
 <script is:inline>
-    document.addEventListener('DOMContentLoaded', () => {
+    const initHctPickerIconButton = () => {
         /**
-         * @type {HTMLButtonElement}
+         * @type {HTMLButtonElement | null}
          */
         const button = document.getElementById('hct-picker-dialog-toggler')
+        if (!button || button.dataset.bound === 'true') return
+        button.dataset.bound = 'true'
 
         button.addEventListener('click', () => {
             document.dispatchEvent(new Event('hct-picker-dialog:open'))
         })
+    }
 
-    })
+    window.__initHctPickerIconButton = initHctPickerIconButton
+    if (!window.__hctPickerIconButtonPageLoadBound) {
+        window.__hctPickerIconButtonPageLoadBound = true
+        document.addEventListener('astro:page-load', () => {
+            window.__initHctPickerIconButton?.()
+        })
+    }
+
+    initHctPickerIconButton()
 </script>

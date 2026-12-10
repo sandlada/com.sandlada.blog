@@ -29,13 +29,17 @@ const { headings } = Astro.props;
     </mdc-select>
 
     <script is:inline>
-        (async () => {
+        const initHeadingNavigator = async () => {
             /** @type {any} */
             const selectEl = document.getElementById('mobile-heading-select')
-            if (!selectEl) return
+            if (!selectEl || selectEl.dataset.bound === 'true') return
+            selectEl.dataset.bound = 'true'
 
             const nav = selectEl.closest('.heading-navigator')
             if (!nav) return
+
+            window.__headingNavObservers?.forEach((obs) => obs.disconnect())
+            window.__headingNavObservers = []
 
             const sentinel = document.getElementById('hn-sentinel')
             if (sentinel) {
@@ -44,6 +48,7 @@ const { headings } = Astro.props;
                     nav.classList.toggle('hn-sticky', !entry.isIntersecting)
                 }, { threshold: 0 })
                 sentinelObserver.observe(sentinel)
+                window.__headingNavObservers.push(sentinelObserver)
             }
 
             await Promise.all([
@@ -66,7 +71,7 @@ const { headings } = Astro.props;
             selectEl.addEventListener('change', () => {
                 const targetAnchor = selectEl.value
                 if (!targetAnchor) return
-                const targetElement = document.querySelector(targetAnchor)
+                const targetElement = document.getElementById(targetAnchor.replace(/^#/, ''))
                 if (!targetElement) return
                 targetElement.scrollIntoView({
                     behavior: 'smooth',
@@ -80,7 +85,7 @@ const { headings } = Astro.props;
             const setupObserver = () => {
                 /** @type {HTMLElement[]} */
                 const headingElements = slugs
-                    .map(slug => document.querySelector(slug))
+                    .map(slug => document.getElementById(slug.replace(/^#/, '')))
                     .filter(el => el instanceof HTMLElement)
 
                 if (headingElements.length === 0) return
@@ -118,14 +123,25 @@ const { headings } = Astro.props;
                 })
 
                 headingElements.forEach(el => observer.observe(el))
+                window.__headingNavObservers?.push(observer)
             }
 
             if (document.readyState === 'loading') {
-                document.addEventListener('DOMContentLoaded', setupObserver)
+                document.addEventListener('DOMContentLoaded', setupObserver, { once: true })
             } else {
                 setupObserver()
             }
-        })()
+        }
+
+        window.__initHeadingNavigator = initHeadingNavigator
+        if (!window.__headingNavigatorPageLoadBound) {
+            window.__headingNavigatorPageLoadBound = true
+            document.addEventListener('astro:page-load', () => {
+                window.__initHeadingNavigator?.()
+            })
+        }
+
+        initHeadingNavigator()
     </script>
 </nav>
 

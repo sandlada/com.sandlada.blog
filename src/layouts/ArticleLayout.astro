@@ -205,22 +205,36 @@ const jsonLd = {
             document.ThemeController.updateTheme(allCss);
         });
 
-    const image = document.querySelector(`#article-cover-image`);
+    const initArticleCoverTheme = () => {
+        const image = document.querySelector(`#article-cover-image`);
 
-    if (!image) {
-        document.dispatchEvent(new Event('theme:generate'));
-    } else {
-        if (image.complete) {
-            updateTheme(image);
+        if (!image) {
+            document.dispatchEvent(new Event('theme:generate'));
         } else {
-            image?.addEventListener('load', () => updateTheme(image));
+            if (image.complete) {
+                updateTheme(image);
+            } else {
+                image.addEventListener('load', () => updateTheme(image), { once: true });
+            }
         }
+    };
+
+    window.__initArticleCoverTheme = initArticleCoverTheme;
+    if (!window.__articleCoverThemePageLoadBound) {
+        window.__articleCoverThemePageLoadBound = true;
+        document.addEventListener('astro:page-load', () => {
+            if (document.querySelector(`#article-wrapper`)) {
+                window.__initArticleCoverTheme?.();
+            }
+        });
     }
+
+    initArticleCoverTheme();
 </script>
 
 <!-- Format Table Elements -->
 <script>
-    document.addEventListener('DOMContentLoaded', () => {
+    document.addEventListener('astro:page-load', () => {
         const article = document.querySelector(`#article-wrapper`);
         const tables = document.querySelectorAll(`table`);
 
@@ -230,9 +244,12 @@ const jsonLd = {
 
         // Wrap table into an div
         tables.forEach((table) => {
+            if (table.parentElement?.classList.contains('table-wrapper')) {
+                return;
+            }
             const div = document.createElement('div');
             div.classList.add('table-wrapper');
-            article.replaceChild(div, table);
+            table.parentElement?.replaceChild(div, table);
             div.appendChild(table);
         });
     });

@@ -10,14 +10,15 @@ import CheckS from '@material-design-icons/svg/round/check.svg?raw'
 </mdc-button>
 
 <script is:inline>
-    document.addEventListener('DOMContentLoaded', () => {
+    const initArticleShareButton = () => {
         const button = document.querySelector(`#share-article-link-button`)
         const shareIcon = button?.querySelector(`.share`)
         const checkIcon = button?.querySelector(`.check`)
 
-        if(!button || !shareIcon || !checkIcon) {
+        if(!button || !shareIcon || !checkIcon || button.dataset.bound === 'true') {
             return
         }
+        button.dataset.bound = 'true'
 
         if(!navigator.clipboard) {
             console.warn(`Your Borwser don't support Clipboard API.`)
@@ -43,7 +44,17 @@ import CheckS from '@material-design-icons/svg/round/check.svg?raw'
             }, 2000))
             pass = true
         })
-    })
+    }
+
+    window.__initArticleShareButton = initArticleShareButton
+    if (!window.__articleShareButtonPageLoadBound) {
+        window.__articleShareButtonPageLoadBound = true
+        document.addEventListener('astro:page-load', () => {
+            window.__initArticleShareButton?.()
+        })
+    }
+
+    initArticleShareButton()
 </script>
 
 <style>

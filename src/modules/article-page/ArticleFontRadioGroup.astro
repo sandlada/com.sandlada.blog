@@ -12,7 +12,7 @@
 <script>
     import type { MDCSelect } from '@sandlada/mdc/components/select';
 
-    window.addEventListener('DOMContentLoaded', async () => {
+    document.addEventListener('astro:page-load', async () => {
         await Promise.all([
             customElements.whenDefined('mdc-select'),
             customElements.whenDefined('mdc-select-option'),

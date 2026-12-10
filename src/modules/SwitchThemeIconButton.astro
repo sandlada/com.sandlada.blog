@@ -11,7 +11,7 @@ import LS from '@material-design-icons/svg/round/light_mode.svg?raw';
 <script type="module" is:inline>
     import { select, subscribe, update } from '@sandlada/document-context';
 
-    document.addEventListener('DOMContentLoaded', () => {
+    const initSwitchThemeButton = () => {
         const button = document.querySelector(`#switch-theme-icon-button`);
         const l = button?.querySelector(`.light`);
         const d = button?.querySelector(`.dark`);
@@ -30,17 +30,31 @@ import LS from '@material-design-icons/svg/round/light_mode.svg?raw';
             }
         };
 
-        button.addEventListener('click', () => {
-            update((p) => ({
-                isDark: !p.isDark,
-            }))(window.__themeSession);
-        });
+        if (button.dataset.themeBound !== 'true') {
+            button.dataset.themeBound = 'true';
+            button.addEventListener('click', () => {
+                update((p) => ({
+                    isDark: !p.isDark,
+                }))(window.__themeSession);
+            });
+        }
 
-        subscribe((theme) => {
+        window.__switchThemeUnsubscribe?.();
+        window.__switchThemeUnsubscribe = subscribe((theme) => {
             updateButtonUI(theme.isDark);
         })(window.__themeSession);
 
         // Init
         updateButtonUI(select((s) => s.isDark)(window.__themeSession));
-    });
+    };
+
+    window.__initSwitchThemeButton = initSwitchThemeButton;
+    if (!window.__switchThemePageLoadBound) {
+        window.__switchThemePageLoadBound = true;
+        document.addEventListener('astro:page-load', () => {
+            window.__initSwitchThemeButton?.();
+        });
+    }
+
+    initSwitchThemeButton();
 </script>

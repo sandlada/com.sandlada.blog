@@ -24,7 +24,7 @@ const { overview } = Astro.props
 </div>
 
 <script>
-    document.addEventListener('DOMContentLoaded', () => {
+    document.addEventListener('astro:page-load', () => {
         const button = document.querySelector(`#ai-overview-expand-button`) as HTMLButtonElement | null
         const buttonLabel = button?.querySelector(`#ai-overview-expand-button-label`) as HTMLElement | null
         const contentWrapper = document.querySelector(`#ai-overview-content-wrapper`) as HTMLElement | null
