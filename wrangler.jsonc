@@ -1,0 +1,7 @@
+{
+    "assets": {
+        "directory": "./dist"
+    },
+    "compatibility_date": "2026-12-10",
+    "name": "blog"
+}
