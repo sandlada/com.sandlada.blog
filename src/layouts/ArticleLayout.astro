@@ -3,7 +3,7 @@ import { type CollectionEntry } from 'astro:content';
 import type { MarkdownHeading } from 'astro';
 import ArticleOverview from '../modules/article-page/ArticleOverview.astro';
 import ArticlePage from '../modules/article-page/ArticlePage.astro';
-import PageMeta from '@sandlada/astro-page-meta/PageMeta.astro';
+import PageMeta from '@sandlada/astro-page-meta';
 import ArticleImage from '../modules/article-page/ArticleImage.astro';
 import ArticleShareButton from '../modules/article-page/ArticleShareButton.astro';
 import ArticleHeading from '../modules/article-page/ArticleHeading.astro';
@@ -15,15 +15,15 @@ import ReferencesSection from '../modules/article-page/ReferencesSection.astro';
 import RootHTMLLayout from './RootHTMLLayout.astro';
 import PageHeader from '../components/page-header/PageHeader.astro';
 import PageFooter from '../components/page-footer/PageFooter.astro';
-import BlogIcon from "../../public/blog-icon.svg"
-import WebsiteCover from "../../public/website-cover.png"
+import BlogIcon from '../../public/blog-icon.svg';
+import WebsiteCover from '../../public/website-cover.png';
 
 interface Props {
     entry: CollectionEntry<'articles'>;
     Content: any;
     headings: MarkdownHeading[];
     relatedArticles: CollectionEntry<'articles'>[];
-    resolvedReferences: Array<{ id?: string; url?: string; article: CollectionEntry<'articles'> | null }>;
+    resolvedReferences: Array<{ id?: string | undefined; url?: string | undefined; article: CollectionEntry<'articles'> | null }>;
 }
 
 const {
@@ -59,52 +59,71 @@ const getLanguageString = (lang: string) => {
         default:
             return lang;
     }
-}
+};
 
-const canonicalUrl = new URL(Astro.url.pathname, Astro.site)
+const getOgLocale = (lang: string) => {
+    switch (lang) {
+        case 'zh-TW':
+        case 'zh-Hant':
+            return 'zh_TW';
+        case 'zh-CN':
+        case 'zh-Hans':
+            return 'zh_CN';
+        case 'en':
+        case 'en-US':
+            return 'en_US';
+        case 'en-GB':
+            return 'en_GB';
+        default:
+            return lang.replace('-', '_');
+    }
+};
+
+const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
 const jsonLd = {
-    "@context": "https://schema.org",
-    "@type": "Article",
-    "headline": title,
-    "description": description,
-    "image": hasCover ? cover.image!.src : WebsiteCover.src,
-    "author": {
-        "@type": "Person",
-        "name": author
+    '@context': 'https://schema.org',
+    '@type': 'Article',
+    headline: title,
+    description: description,
+    image: hasCover ? cover.image!.src : WebsiteCover.src,
+    author: {
+        '@type': 'Person',
+        name: author,
     },
-    "publisher": {
-        "@type": "Organization",
-        "name": "Kai Orion's Blog",
+    publisher: {
+        '@type': 'Organization',
+        name: "Kai Orion's Blog",
     },
-    "datePublished": publishedAt.toISOString(),
-    "dateModified": updatedAt.toISOString(),
-    "keywords": keywords.toString(),
-}
+    datePublished: publishedAt.toISOString(),
+    dateModified: updatedAt.toISOString(),
+    keywords: keywords.join(', '),
+};
 ---
 
 <RootHTMLLayout autoGenerateTheme={false} lang={getLanguageString(language)}>
-
-    <script slot="before-head" type="application/ld+json" set:html={JSON.stringify(jsonLd)}></script>
+    <script slot="before-head" type="application/ld+json" set:html={JSON.stringify(jsonLd)} />
 
     <PageMeta
         slot="head"
         title={`${title} - Kai Orion's Blog`}
         author={author}
         description={description}
-        ogType="website"
+        keywords={keywords.join(', ')}
+        applicationName="Kai Orion's Blog"
+        ogSiteName="Kai Orion's Blog"
         url={canonicalUrl.href}
-        twitterCard="summary"
-        icon={BlogIcon}
-        image={hasCover ? cover.image! : WebsiteCover}
-        imageAlt={hasCover ? cover.alt! : "A website icon with the word Blog written in the center."}
-        keywords={keywords.toString()}
-        robots={isVisible ? 'index, follow' : 'noindex, follow'}
+        ogLocale={getOgLocale(language)}
         ogType="article"
         ogArticleTag={keywords}
         ogArticleAuthor={author}
-        ogArticlePublishedTime={publishedAt.toDateString()}
-        ogArticleModifiedTime={updatedAt.toDateString()}
-    ></PageMeta>
+        ogArticlePublishedTime={publishedAt.toISOString()}
+        ogArticleModifiedTime={updatedAt.toISOString()}
+        robots={isVisible ? 'index, follow' : 'noindex, follow'}
+        twitterCard="summary"
+        icon={BlogIcon}
+        image={hasCover ? cover.image! : WebsiteCover}
+        imageAlt={hasCover ? cover.alt! : 'A website icon with the word Blog written in the center.'}
+    />
 
     <ArticlePage slot="body">
         <PageHeader />
@@ -134,60 +153,61 @@ const jsonLd = {
         <RelatedArticles relatedArticles={relatedArticles} />
         <ReferencesSection references={resolvedReferences} />
 
-        <PageFooter></PageFooter>
+        <PageFooter />
     </ArticlePage>
 </RootHTMLLayout>
 
 <script type="module" is:inline>
     import { Hct, TonalPalette, sourceColorFromImage } from '@material/material-color-utilities';
-import { ContextSymbol } from '@sandlada/document-context';
+    import { select } from '@sandlada/document-context';
 
-    const updateTheme = (image) => sourceColorFromImage(image).then((sourceColor) => {
-        const sourceColorHct = Hct.fromInt(sourceColor)
-        const primaryPalette = TonalPalette.fromHueAndChroma(sourceColorHct.hue + 20 % 360, Math.max(50, sourceColorHct.chroma - 10))
-        const secondaryPalette = TonalPalette.fromHueAndChroma(sourceColorHct.hue + 30 % 360, Math.max(50, sourceColorHct.chroma - 20))
-        const tertiaryPalette = TonalPalette.fromHueAndChroma(sourceColorHct.hue + 40 % 360, Math.max(50, sourceColorHct.chroma - 30))
-        const neutralPalette = TonalPalette.fromHueAndChroma(sourceColorHct.hue, 10)
-        const neutralVariantPalette = TonalPalette.fromHueAndChroma(sourceColorHct.hue, 5)
-        const errorPalette = TonalPalette.fromHueAndChroma(25, 100)
+    const updateTheme = (image) =>
+        sourceColorFromImage(image).then((sourceColor) => {
+            const sourceColorHct = Hct.fromInt(sourceColor);
+            const primaryPalette = TonalPalette.fromHueAndChroma(sourceColorHct.hue + (20 % 360), Math.max(50, sourceColorHct.chroma - 10));
+            const secondaryPalette = TonalPalette.fromHueAndChroma(sourceColorHct.hue + (30 % 360), Math.max(50, sourceColorHct.chroma - 20));
+            const tertiaryPalette = TonalPalette.fromHueAndChroma(sourceColorHct.hue + (40 % 360), Math.max(50, sourceColorHct.chroma - 30));
+            const neutralPalette = TonalPalette.fromHueAndChroma(sourceColorHct.hue, 10);
+            const neutralVariantPalette = TonalPalette.fromHueAndChroma(sourceColorHct.hue, 5);
+            const errorPalette = TonalPalette.fromHueAndChroma(25, 100);
 
-        const specVersion = document[ContextSymbol].getThemeConfig().specVersion
-        const variant = document[ContextSymbol].getThemeConfig().variant
-        const contrastLevel = document[ContextSymbol].getThemeConfig().contrastLevel
+            const specVersion = select((s) => s.specVersion)(window.__themeSession);
+            const variant = select((s) => s.variant)(window.__themeSession);
+            const contrastLevel = select((s) => s.contrastLevel)(window.__themeSession);
 
-        const theme = document.MaterialColorService.createTheme({
-            sourceColor: sourceColorHct,
-            contrastLevel,
-            variant,
-            specVersion,
-            palettes: {
-                primaryPalette,
-                secondaryPalette,
-                tertiaryPalette,
-                neutralPalette,
-                neutralVariantPalette,
-                errorPalette,
-            }
-        })
-        const tokensCSS = document.ThemeController.fromColorsToCSS({ theme, cssStyleMode: 'scheme' });
+            const theme = document.MaterialColorService.createTheme({
+                sourceColor: sourceColorHct,
+                contrastLevel,
+                variant,
+                specVersion,
+                palettes: {
+                    primaryPalette,
+                    secondaryPalette,
+                    tertiaryPalette,
+                    neutralPalette,
+                    neutralVariantPalette,
+                    errorPalette,
+                },
+            });
+            const tokensCSS = document.ThemeController.fromColorsToCSS({ theme, cssStyleMode: 'scheme' });
 
-        const palettes = Object.entries(theme.palettes).map(([key, palette]) => ({
-            name: key.replace('Palette', ''),
-            palette: document.MaterialPaletteService.createPalette({
-                palette,
-                tones: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80, 85, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100],
-            }),
-        }));
-        const palettesCSS = document.ThemeController.fromPalettesToCSS(palettes);
+            const palettes = Object.entries(theme.palettes).map(([key, palette]) => ({
+                name: key.replace('Palette', ''),
+                palette: document.MaterialPaletteService.createPalette({
+                    palette,
+                    tones: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80, 85, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100],
+                }),
+            }));
+            const palettesCSS = document.ThemeController.fromPalettesToCSS(palettes);
 
-        const allCss = (tokensCSS + palettesCSS).replaceAll('--md', '\n    --md').replaceAll('neutralVariant', 'neutral-variant').replaceAll(':root{', '\n:root{').replaceAll('}', '\n}\n');
+            const allCss = (tokensCSS + palettesCSS).replaceAll('--md', '\n    --md').replaceAll('neutralVariant', 'neutral-variant').replaceAll(':root{', '\n:root{').replaceAll('}', '\n}\n');
 
-        document.ThemeController.updateTheme(allCss);
-    });
+            document.ThemeController.updateTheme(allCss);
+        });
 
     const image = document.querySelector(`#article-cover-image`);
 
-    if(!image) {
+    if (!image) {
         document.dispatchEvent(new Event('theme:generate'));
     } else {
         if (image.complete) {
@@ -224,7 +244,7 @@ import { ContextSymbol } from '@sandlada/document-context';
         flex-wrap: wrap;
         gap: 8px;
         justify-content: space-between;
-        align-items: center;
+        align-items: start;
         box-sizing: border-box;
         margin-block: 48px;
     }
@@ -406,8 +426,8 @@ import { ContextSymbol } from '@sandlada/document-context';
         }
         pre.astro-code,
         code {
-            white-space: pre-wrap;      /* 保留所有空格與縮排，同時允許自動換行 */
-            word-break: break-word;     /* 長單字或長字串必要時強制斷行 */
+            white-space: pre-wrap; /* 保留所有空格與縮排，同時允許自動換行 */
+            word-break: break-word; /* 長單字或長字串必要時強制斷行 */
             overflow-x: auto;
             @apply body-small md:body-medium;
             font-family: 'Jetbrains Mono', 'Noto Sans Mono', 'monospace';

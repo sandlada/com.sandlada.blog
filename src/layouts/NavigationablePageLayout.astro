@@ -3,115 +3,59 @@
 ---
 
 <div class="navigable-page-container" id="navigable-page-container">
-
     <span class="rail" id="nav-rail">
-        <slot name="navigation-rail"></slot>
+        <slot name="navigation-rail" />
     </span>
 
     <span class="bar" id="nav-bar">
-        <slot name="navigation-bar"></slot>
+        <slot name="navigation-bar" />
     </span>
 
     <main class="content">
         <div class="page-container">
-            <slot name="content"></slot>
+            <slot name="content" />
         </div>
     </main>
-
 </div>
 
 <script>
-import type { NavigationBar } from "@sandlada/mdc/build/components/navigation-bar/navigation-bar.js"
-import type { NavigationRail } from "@sandlada/mdc/build/components/navigation-rail/navigation-rail.js"
-import { atom } from "nanostores"
+    import type { MDCNavigationBar } from '@sandlada/mdc/components/navigation-bar';
+    import { atom } from 'nanostores';
 
-const getDocumentElmentWidth = () => document.documentElement.clientWidth
+    const getDocumentElementWidth = () => document.documentElement.clientWidth;
 
-const handleInit = () => {
-    const rail = document.querySelector(`#nav-rail>mdc-navigation-rail`) as NavigationRail
-    const bar = document.querySelector(`#nav-bar>mdc-navigation-bar`) as NavigationBar
+    const handleInit = () => {
+        const bar = document.querySelector(`#nav-bar>mdc-navigation-bar`) as MDCNavigationBar | null;
+        if (!bar) return;
 
-    const width = getDocumentElmentWidth()
-    const railOpen = atom(false)
-    const barOpen = atom(false)
-    const barHorizonal = atom(false)
+        const width = getDocumentElementWidth();
+        const barHorizontal = atom(false);
 
-    let b = false
-    railOpen.listen((value) => {
-        if(value) {
-            b = true
-            rail.setAttribute('open', ``)
-        } else {
-            setTimeout(() => {
-                if(b) {
-                    return
+        barHorizontal.listen((value) => {
+            bar.setAttribute('variant', value ? 'horizontal' : 'vertical');
+        });
+
+        barHorizontal.notify(width <= 1200 && width >= 840);
+
+        const resizeObserve = new ResizeObserver((entries) => {
+            if (!entries[0]) return;
+            const w = entries[0].contentRect.width;
+
+            if (w <= 1200) {
+                const shouldBeHorizontal = w >= 840;
+                if (barHorizontal.get() !== shouldBeHorizontal) {
+                    barHorizontal.set(shouldBeHorizontal);
                 }
-                rail.removeAttribute('open')
-                b = false
-            }, 500)
-        }
-    })
-    barOpen.listen((value) => {
-        if(value) {
-            b = true
-            bar.setAttribute('open', ``)
-        } else {
-            setTimeout(() => {
-                if(b) {
-                    return
-                }
-                bar.removeAttribute('open')
-                b = false
-            }, 500)
-        }
-    })
-    barHorizonal.listen((value) => {
-        if(value) {
-            bar.querySelectorAll(`mdc-navigation-bar-tab`).forEach(e => e.setAttribute('direction', `horizonal`))
-        } else {
-            bar.querySelectorAll(`mdc-navigation-bar-tab`).forEach(e => e.setAttribute('direction', `vertical`))
-        }
-    })
-
-    railOpen.notify(width > 1200)
-    barOpen.notify(width <= 1200)
-    barHorizonal.notify(width <= 1200 && width >= 840)
-
-    const resizeObserve = new ResizeObserver((e) => {
-        if(!e[0]) return
-        const w = e[0].contentRect.width
-
-        if(w <= 1200) {
-            if(railOpen.get()) {
-                railOpen.set(false)
             }
-            if(!barOpen.get()) {
-                barOpen.set(true)
-            }
-            if(w < 840 && barHorizonal.get()) {
-                barHorizonal.set(false)
-            } else if(w >= 840 && !barHorizonal.get()) {
-                barHorizonal.set(true)
-            }
-        } else {
-            if(!railOpen.get()) {
-                railOpen.set(true)
-            }
-            if(barOpen) {
-                barOpen.set(false)
-            }
-        }
+        });
 
-    })
+        resizeObserve.observe(document.documentElement);
+    };
 
-    resizeObserve.observe(document.documentElement)
-}
-
-document.addEventListener('DOMContentLoaded', handleInit)
+    document.addEventListener('DOMContentLoaded', handleInit);
 </script>
 
 <style>
-
     .navigable-page-container {
         min-height: 100svh;
         max-height: 100svh;
@@ -123,11 +67,11 @@ document.addEventListener('DOMContentLoaded', handleInit)
     }
 
     .rail {
+        --mdc-navigation-rail-standard-container-color: var(--md-sys-color-surface-container);
         box-sizing: border-box;
         grid-column: 1/2;
         grid-row: 1/3;
         overflow: hidden;
-        --mdc-navigation-rail-collapsed-container-color: var(--md-sys-color-surface-container);
         width: 96px;
         @media (max-width: 1200px) {
             width: 0px;

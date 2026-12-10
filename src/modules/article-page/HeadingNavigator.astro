@@ -10,87 +10,72 @@ const { headings } = Astro.props;
 
 <div id="hn-sentinel" aria-hidden="true"></div>
 <nav class="heading-navigator" role="navigation">
-    <button id="mobile-breadcrumb-toggle" class="hn-trigger" type="button" aria-haspopup="listbox" aria-expanded="false">
-        <span class="hn-label">Navigate to heading...</span>
-        <svg class="hn-arrow" width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-            <path d="M7 10l5 5 5-5z"/>
-        </svg>
-    </button>
-    <md-menu anchor="mobile-breadcrumb-toggle" >
+    <mdc-select
+        id="mobile-heading-select"
+        class="hn-select"
+        variant="filled"
+        label="Navigate to heading..."
+        placeholder="Navigate to heading..."
+        clamp-menu-width
+        aria-label="Navigate to heading"
+    >
         {
             headings.map((heading) => (
-                <md-menu-item data-target={`#${heading.slug}`}>{' '.repeat(heading.depth) + heading.text}</md-menu-item>
+                <mdc-select-option value={`#${heading.slug}`}>
+                    {'\u00A0'.repeat(Math.max(0, heading.depth - 1) * 2) + heading.text}
+                </mdc-select-option>
             ))
         }
-    </md-menu>
-    <script is:inline>
-        (() => {
-            const trigger = document.getElementById('mobile-breadcrumb-toggle')
-            if (!trigger) return
+    </mdc-select>
 
-            const nav = trigger.closest('.heading-navigator')
+    <script is:inline>
+        (async () => {
+            /** @type {any} */
+            const selectEl = document.getElementById('mobile-heading-select')
+            if (!selectEl) return
+
+            const nav = selectEl.closest('.heading-navigator')
             if (!nav) return
 
-            const menu = nav.querySelector('md-menu')
-            if (!menu) return
+            const sentinel = document.getElementById('hn-sentinel')
+            if (sentinel) {
+                const sentinelObserver = new IntersectionObserver(([entry]) => {
+                    if (!entry) return
+                    nav.classList.toggle('hn-sticky', !entry.isIntersecting)
+                }, { threshold: 0 })
+                sentinelObserver.observe(sentinel)
+            }
 
-            const items = [...menu.querySelectorAll('md-menu-item')]
-            const labelEl = trigger.querySelector('.hn-label')
+            await Promise.all([
+                customElements.whenDefined('mdc-select'),
+                customElements.whenDefined('mdc-select-option'),
+            ])
 
+            const options = [...selectEl.querySelectorAll('mdc-select-option')]
             let currentActiveSlug = ''
 
             const updateActive = () => {
-                const activeItem = items.find(item =>
-                    item.getAttribute('data-target') === `#${currentActiveSlug}`
-                )
-                labelEl.textContent = activeItem
-                    ? (activeItem.headline || activeItem.getAttribute('headline') || activeItem.textContent).trim()
-                    : 'Navigate to heading...'
-
-                items.forEach(item => {
-                    const target = item.getAttribute('data-target')
-                    item.selected = target === `#${currentActiveSlug}`
-                })
+                if (currentActiveSlug) {
+                    selectEl.value = `#${currentActiveSlug}`
+                } else {
+                    selectEl.selectedIndex = -1
+                    selectEl.value = ''
+                }
             }
 
-            trigger.addEventListener('click', (e) => {
-                e.stopPropagation()
-                if (!menu.open) {
-                    const triggerRect = trigger.getBoundingClientRect()
-                    const spaceBelow = window.innerHeight - triggerRect.bottom
-                    if (spaceBelow < 300) {
-                        menu.setAttribute('anchor-corner', 'top-start')
-                        menu.setAttribute('menu-corner', 'bottom-start')
-                    } else {
-                        menu.removeAttribute('anchor-corner')
-                        menu.removeAttribute('menu-corner')
-                    }
-                }
-                menu.open = !menu.open
-                trigger.setAttribute('aria-expanded', menu.open)
-            })
-
-            items.forEach(item => {
-                item.addEventListener('click', () => {
-                    const targetAnchor = item.getAttribute('data-target')
-                    if (!targetAnchor) return
-                    const targetElement = document.querySelector(targetAnchor)
-                    if (!targetElement) return
-                    targetElement.scrollIntoView({
-                        behavior: 'smooth',
-                        block: 'start',
-                        inline: 'nearest',
-                    })
-                    menu.open = false
-                    trigger.setAttribute('aria-expanded', 'false')
+            selectEl.addEventListener('change', () => {
+                const targetAnchor = selectEl.value
+                if (!targetAnchor) return
+                const targetElement = document.querySelector(targetAnchor)
+                if (!targetElement) return
+                targetElement.scrollIntoView({
+                    behavior: 'smooth',
+                    block: 'start',
+                    inline: 'nearest',
                 })
             })
 
-            menu.addEventListener('close-menu', () => {
-                trigger.setAttribute('aria-expanded', 'false')
-            })
-
-            const slugs = items.map(item => item.getAttribute('data-target')).filter(Boolean)
+            const slugs = options.map(opt => opt.getAttribute('value')).filter(Boolean)
 
             const setupObserver = () => {
                 /** @type {HTMLElement[]} */
@@ -140,22 +125,9 @@ const { headings } = Astro.props;
             } else {
                 setupObserver()
             }
-
-            const sentinel = document.getElementById('hn-sentinel')
-            if (sentinel) {
-                const sentinelObserver = new IntersectionObserver(([entry]) => {
-                    nav.classList.toggle('hn-sticky', !entry.isIntersecting)
-                }, { threshold: 0 })
-                sentinelObserver.observe(sentinel)
-            }
         })()
     </script>
 </nav>
-
-<script>
-    import '@material/web/menu/menu.js'
-    import '@material/web/menu/menu-item.js'
-</script>
 
 <style>
     .heading-navigator {
@@ -166,12 +138,15 @@ const { headings } = Astro.props;
         top: 0;
         z-index: 10;
         pointer-events: none;
-        --md-menu-container-shape: 24px;
 
         transform: translateY(-8px) scaleX(0.95) scaleY(0.9);
 
         transition-property: transform, opacity;
         transition-duration: 200ms, 100ms;
+
+        @media (min-width: 840px) {
+            display: none;
+        }
     }
 
     .heading-navigator.hn-sticky {
@@ -180,26 +155,7 @@ const { headings } = Astro.props;
         pointer-events: auto;
     }
 
-    button.hn-trigger {
-        all: unset;
+    .hn-select {
         width: 100%;
-        display: inline-flex;
-        align-items: center;
-        gap: 4px;
-        padding-inline: 12px;
-        height: 40px;
-        outline: none;
-        border-width: 0px 0px 1px 0px;
-        border-style: solid;
-        border-color: var(--md-sys-color-outline-variant);
-        background: var(--md-sys-color-surface-bright);
-        color: var(--md-sys-color-on-surface-variant);
-        cursor: pointer;
-
-        @media (min-width: 840px) {
-            display: none;
-        }
     }
-
-
 </style>

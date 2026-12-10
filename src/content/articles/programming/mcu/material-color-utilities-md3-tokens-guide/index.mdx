@@ -1,0 +1,1357 @@
+---
+id: "2JyGtbABY90AxTJr0bYv-"
+category: ["programming"]
+order: 1
+
+meta:
+    title: "Material Color Utilities 與 MD3 Design Tokens：從 HCT 感知幾何到動態主題架構"
+    description: "深入剖析 Material Color Utilities 底層架構：從 HCT 感知幾何、雙階段量化到 DynamicColor 依賴求值、雙軌 CSS 編譯、Worker 零拷貝性能優化與 View Transitions 動效實踐。"
+    author: "kai-orion"
+    keywords: [
+        "Material Design 3",
+        "Material Color Utilities",
+        "MCU",
+        "HCT",
+        "CAM16",
+        "CIELAB",
+        "DynamicScheme",
+        "DynamicColor",
+        "Design Tokens",
+        "DTCG",
+        "Tailwind CSS v4",
+        "Display-P3",
+        "Web Worker",
+        "View Transitions",
+        "APCA",
+        "無障礙色彩"
+    ]
+    createdAt: 2026-08-24
+    publishedAt: 2026-08-24
+    updatedAt: 2026-08-30
+    language: "zh_Hant"
+
+hasOverview: true
+overview: "本文深度解析 Google Material Color Utilities (MCU) 底層數學與色彩外觀模型，剖析 CAM16 與 CIELAB 融合機制、Wu 與 Celebi 雙階段圖像量化、DynamicColor 宣告式依賴圖拓撲求值與 9 大 Variant 變體矩陣；並構建包含 W3C DTCG Token 編譯、雙軌 CSS 生成、Web Worker 零拷貝流水線、二級整數 Hash LRU 快取、View Transitions 流體動效與 APCA 無障礙防禦的工業級 Web 工程方案。"
+
+status:
+    isDraft: false
+    isVisible: true
+    isFeatured: true
+
+hasCover: true
+cover:
+    image: index.cover.png
+    alt: "Material Color Utilities 與 MD3 Design Tokens：從 HCT 感知幾何到動態主題架構"
+
+related: [
+    "R8zTHiE0aKeJjxAOmhKrf",
+    "xUTaWvVq0vMXVA-Px9GeW"
+]
+references:
+    - url: "https://github.com/material-foundation/material-color-utilities"
+    - url: "https://m3.material.io/styles/color/the-color-system/tokens"
+    - url: "https://design-tokens.github.io/community-group/format/"
+    - url: "https://github.com/material-foundation/material-color-utilities/blob/main/docs/contrast.md"
+    - url: "https://github.com/material-foundation/material-color-utilities/blob/main/docs/temperature.md"
+    - url: "https://github.com/material-foundation/material-color-utilities/blob/main/docs/dislike.md"
+    - url: "https://colorjs.io/docs/gamut-mapping"
+    - url: "https://github.com/Myndex/SAPC-APCA"
+---
+
+# Material Color Utilities 與 MD3 Design Tokens：從 HCT 感知幾何到動態主題架構
+
+Material Design 3 核心在於 Dynamic Color 動態色彩架構。不同於傳統設計系統依賴人工微調的靜態調色板，MD3 能夠從單一種子色或使用者壁紙圖像中實時提取關鍵特徵，基於精確的色彩外觀模型生成具備數學對比度保證、支援多種視覺風格、且無縫相容深淺模式的 Design Tokens。
+
+支撐這一體系的核心基礎庫是 Google 開源的 `material-color-utilities`。本文從底層色彩空間的幾何推導出發，逐層拆解 MCU 的數值運算與量化求值流水線，並建立涵蓋 Token 自動化編譯、現代 CSS 雙軌生成、Web Worker 零拷貝性能防禦、流體過渡動效與深度無障礙防禦的完整工程實踐。
+
+| 階段              | 核心任務             | 核心機制與產物                                       |
+| :---------------- | :------------------- | :--------------------------------------------------- |
+| **1. 空間模型**   | 感知均勻與對比度推導 | HCT 空間幾何（CAM16 + CIELAB $L^*$）                 |
+| **2. 圖像量化**   | 像素萃取與種子色評分 | Wu 方差切分 $\to$ Celebi 聚類 $\to$ 佔比彩度評分     |
+| **3. 動態架構**   | 語義調色板與變體推導 | `DynamicColor` 依賴圖 $\to$ `DynamicScheme` 變體矩陣 |
+| **4. Token 編譯** | 樣式導出與多端集成   | W3C DTCG $\to$ 雙軌 CSS $\to$ Tailwind CSS v4        |
+| **5. 運行實踐**   | 調度優化與無障礙防禦 | Web Worker 零拷貝 $\to$ View Transitions $\to$ APCA  |
+
+> 本文基於 `@material/material-color-utilities 0.4.0` `specVersion:'2025'` `platform:'phone'` 實現。
+
+---
+
+## 1. 色彩模型底層：HCT 空間幾何與對比度不變量
+
+> **術語卡**：`Tone := CIELAB L* (0~100) under D65 + ViewingConditions.DEFAULT` ≠ `HSL L` ≠ `Oklab L`；`Chroma := CAM16 Chroma (0~120)` ≠ `C*ab` ≠ `Saturation`；`Hue := CAM16 h (0~360°)`；`Y` 為 CIE 1931 相對輝度，`L* = 116·f(Y/Yn)-16` 立方根感知曲線。
+
+### 1.1 感知均勻性與數學不變量
+
+傳統 Web 開發廣泛依賴的 sRGB 與 HSL 色彩空間存在嚴重的感知非均勻缺陷。在 HSL 空間中，明度 $L$ 被簡化為 RGB 通道極值的算術平均值：
+
+$$
+L = \frac\{\max(R, G, B) + \min(R, G, B)\}\{2\}
+$$
+
+這種簡化完全忽視了人類視覺系統對不同波長光線的非線性光譜敏感度。人眼視網膜錐狀細胞對綠光（波長約 $555\text\{ nm}$）最為敏感，而對藍光（波長約 $440\text\{ nm}$）敏感度極低。取純黃色 `hsl(60, 100%, 50%)` 與純藍色 `hsl(240, 100%, 50%)` 進行比較：二者的 HSL 明度均為 $50\%$，但人眼感知到的黃色刺眼明亮，而藍色深沉晦暗。在 HSL 體系下，相同的明度值無法推導出確定的物理對比度，工程師必須額外計算相對輝度 $Y$，無法直接用於動態對比度決策。
+
+為了徹底解決對比度不可控問題，Google 在 MCU 中構建了 HCT 色彩空間。HCT 融合了兩種色彩模型：
+
+1. **Tone（範圍 $0 \sim 100$）**：直接採用 CIELAB 空間的感知明度 $L^*$ 指標。轉換公式為 $L^* = 116 \cdot f(Y/Y_n) - 16$。其中分段函數 $f(t)$ 在 $t > \epsilon$（$\approx 0.008856$）時取立方根 $t^\{1/3}$；在 $t \le \epsilon$ 暗區時為線性段 $\frac\{\kappa t + 16}\{116}$（代入後 $L^* = \kappa t \approx 903.3 \cdot (Y/Y_n)$），精確符合人眼對明暗梯度的非線性感知曲線。在 HCT 空間中，在 `ViewingConditions.DEFAULT` 下只要 Tone 相同，任何色相與彩度的顏色在人眼中具備相同的感知明度（極端高彩度 Helmholtz-Kohlrausch 效應除外）。
+2. **Hue（範圍 $0 \sim 360^\circ$）與 Chroma（範圍 $0 \sim 120$，高飽和可至 ~150）**：源自先進的色彩外觀模型 CAM16，在標準觀察條件下解算人眼的色彩適應與對比現象。
+
+這種分離將視覺對比度與色相、彩度徹底解耦，使得 **$\Delta\text\{Tone} = |T_A - T_B|$ 成為全系統快速啟發式對比度度量**，最終以 `Contrast.ratioOfTones` 為準。
+
+```typescript
+// contrast-calculator.ts
+const delta = Math.abs(toneA - toneB)
+const ratio = Contrast.ratioOfTones(toneA, toneB) // (Ylighter+5)/(Ydarker+5)，Y 由 yFromLstar 反推
+
+delta >= 40 // ≈3.0:1 經驗，僅快速篩選，非數學保證
+delta >= 50 // ≈4.5:1
+delta >= 70 // ≈7.0:1
+ratio >= 4.5 // 唯一可信判定，以此為準
+```
+
+基於 HCT 的數學特性，MCU 建立了全系統通用的對比度經驗映射（啟發式，`ΔTone` 保證度依絕對 Tone 區間浮動，`T≈50` 誤差最大，以 `ratioOfTones` 為準）：
+
+- **$\Delta\text\{Tone} \ge 40$**：經驗上 $\approx 3.0:1$，適用於大文字、圖示及 UI 控制元件邊框（來源：MCU `contrast.md`）。
+- **$\Delta\text\{Tone} \ge 50$**：經驗上 $\approx 4.5:1$，滿足 WCAG 2.1 AA 級正文。
+- **$\Delta\text\{Tone} \ge 70$**：經驗上 $\approx 7.0:1$，滿足 WCAG 2.1 AAA 級。
+
+---
+
+### 1.2 數值管線、廣色域映射與 32 位 ARGB 整數算子
+
+為何需要位運算？每像素量化與每 Tone `Hct.from` 均會頻繁創建臨時物件，在百萬像素與上百角色求值下觸發 GC 抖動，故 MCU 放棄 `{ r, g, b, a }` 物件，全量採用 32 位無符號整數 `0xAARRGGBB` 作為核心資料結構。
+
+在 Web 環境中，高頻執行色相求解與百萬像素量化時，若頻繁創建臨時物件，會觸發 V8 引擎的高頻垃圾回收，導致毫秒級的幀率抖動。透過將 4 個 8 位元通道壓縮進單一 32 位整數 `0xAARRGGBB`，避免 `\{r,g,b,a}` 臨時物件的 GC 壓力，位運算在 JIT 內高效執行：
+
+```typescript
+// hct-math-pipeline.ts
+// 32 位 ARGB 位運算解包與打包
+const alpha = (argb >>> 24) & 0xff
+const red = (argb >>> 16) & 0xff
+const green = (argb >>> 8) & 0xff
+const blue = argb & 0xff
+const packed = (((255 & 0xff) << 24) | ((red & 0xff) << 16) | ((green & 0xff) << 8) | (blue & 0xff)) >>> 0
+
+// sRGB 反伽馬校正
+function sRgbToLinear(channel: number): number {
+    const n = channel / 255.0
+    return n <= 0.04045 ? n / 12.92 : Math.pow((n + 0.055) / 1.055, 2.4)
+}
+```
+
+色彩空間轉換的完整底層數值管線如下：
+
+$$
+\text\{ARGB (Int32)\} \longleftrightarrow \text\{Linear sRGB\} \longleftrightarrow \text\{CIE 1931 XYZ\} \longleftrightarrow \text\{CAM16 / CIELAB \} L^* \longleftrightarrow \text\{HCT\}
+$$
+
+1. **sRGB 反伽馬校正**：將非線性的 8 位通道轉化為物理線性強度。若歸一化通道值 $c \le 0.04045$，則 $c_\{\text\{linear}} = c / 12.92$；否則 $c_\{\text\{linear}} = ((c + 0.055) / 1.055)^\{2.4}$。
+2. **CIE 1931 XYZ 空間轉換**：以標準 D65 白點矩陣將線性 RGB 投影至 CIE XYZ 空間，求得絕對相對輝度 $Y$。
+3. **CAM16 正向解算**：計算錐狀細胞響應 $L, M, S$，應用色適應轉換（CAT16），計算色相角 $h$ 與彩度 $C$。
+4. **CIELAB $L^*$ 求解**：由 $Y$ 經立方根公式解出 Tone。
+
+```typescript
+// hct-math-pipeline.ts — 警告：示意近似，生產請走 colorjs.io 真正 sRGB→P3 矩陣
+export class HctCoordinateSolver {
+    static clampForegroundTone(bgTone: number, targetDelta = 50.0): number {
+        const desired = bgTone >= 50.0 ? bgTone - targetDelta : bgTone + targetDelta
+        return Math.max(0, Math.min(100, desired))
+    }
+
+    static toModernCssGamut(hct: Hct): { displayP3: string; oklch: string } {
+        const argb = hct.toInt()
+        // 警告：示意近似（r/255 直映），生產廣色域需 sRGB linear → XYZ → P3 矩陣，參見 https://colorjs.io/docs/gamut-mapping
+        const r = ArgbBitwise.getRed(argb) / 255.0
+        const g = ArgbBitwise.getGreen(argb) / 255.0
+        const b = ArgbBitwise.getBlue(argb) / 255.0
+
+        // 警告：oklch 近似（tone/100, chroma/150），非 Oklab 真實轉換
+        const oklchL = (hct.tone / 100).toFixed(4)
+        const oklchC = (hct.chroma / 150).toFixed(4)
+        const oklchH = hct.hue.toFixed(2)
+
+        return {
+            displayP3: `color(display-p3 ${r.toFixed(4)} ${g.toFixed(4)} ${b.toFixed(4)})`,
+            oklch: `oklch(${oklchL} ${oklchC} ${oklchH})`
+        }
+    }
+}
+```
+
+---
+
+### 1.3 ViewingConditions 與官方 Contrast 精確比值
+
+Tone 的 $Y$ 是在哪套觀察條件下求的？CAM16 色彩外觀模型與傳統色彩空間最大的不同在於：它引入了**環境觀察條件**。人眼在陽光直射的戶外與昏暗的暗室中觀察同一個 RGB 色塊，大腦產生的色彩知覺截然不同（此現象稱為 Hunt 效應與 Stevens 效應）。
+
+MCU 的 `ViewingConditions` 定義了以下關鍵環境參數（源：`hct/viewing_conditions.ts` / `hct/cam16.ts`）：
+
+- **適應白點**：預設採用標準日光 D65 $[95.047, 100.0, 108.883]$。
+- **適應輝度 $L_A$**：預設為 $11.72\text\{ cd/m}^2$，對應於典型室內 $64\text\{ lux}$ 的照明環境。
+- **背景相對輝度 $Y_b$**：預設為 $18.42$，對應標準 $18\%$ 灰板。
+- **環繞係數**：預設為平均環繞，常數 $c = 0.69, N_c = 1.0, F = 1.0$。
+
+Web 環境中，MCU 固定使用 `ViewingConditions.DEFAULT` 進行確定性求值（同一 ARGB 的 Hue/Chroma 會隨 `L_A/Y_b` 漂移，故鎖定）。
+
+```typescript
+// contrast-calculator.ts
+export class ContrastCalculator {
+    static ratioOfTones(toneA: number, toneB: number): number {
+        return Contrast.ratioOfTones(toneA, toneB)
+    }
+
+    static lighter(tone: number, ratio: number): number {
+        return Contrast.lighter(tone, ratio)
+    }
+
+    static darker(tone: number, ratio: number): number {
+        return Contrast.darker(tone, ratio)
+    }
+
+    static lighterUnsafe(tone: number, ratio: number): number {
+        return Contrast.lighterUnsafe(tone, ratio)
+    }
+
+    static darkerUnsafe(tone: number, ratio: number): number {
+        return Contrast.darkerUnsafe(tone, ratio)
+    }
+}
+```
+
+在精確度量層面，$\Delta\text\{Tone}$ 是快速啟發式度量，而精確的 WCAG 對比度比值由 `Contrast.ratioOfTones` 給出（源：`contrast/contrast.ts` / `utils/color_utils.ts yFromLstar`）。其計算過程是先將 Tone 透過 $yFromLstar$ 反推回物理相對輝度 $Y$：
+
+$$
+Y(L^*) = \begin\{cases}
+100 \cdot \left(\frac\{L^* + 16}\{116}\right)^3 & L^* > 8 \\
+100 \cdot \frac\{L^*}\{903.3} & L^* \le 8
+\end\{cases}
+$$
+
+> 註：閾值 $8$ 為 MCU 內部實作閾值（對應 CIE 標準 $\kappa \epsilon = 8.0$）。
+
+再帶入 WCAG 2.1 對比度公式：
+
+$$
+\text\{Ratio\} = \frac\{Y_\{\text\{lighter\}\} + 5.0\}\{Y_\{\text\{darker\}\} + 5.0\}
+$$
+
+- `lighter / darker`：計算達到指定對比度所需的目標 Tone，若該目標在物理色域 $[0, 100]$ 內無解，則返回 `-1`。
+- `lighterUnsafe / darkerUnsafe`：在無解時將 Tone 強制鉗制在 `100`（純白）或 `0`（純黑），保證 UI 元件始終具備可渲染的色彩邊界。
+
+---
+
+## 2. 圖像量化與種子色提取：雙階段混合計算引擎
+
+動態壁紙取色要求在毫秒級的時間視窗內，從高達數百萬像素的輸入圖像中提煉出 $1 \sim 4$ 個最具代表性與美學價值的主題種子色。
+
+#### 提取流水線階梯
+
+1. **降採樣與 Alpha 剪枝**：將原圖等比降採樣至最大 $128 \times 128$（至多 16,384 像素），剔除 $A < 250$ 邊緣像素，輸出 `Uint32Array` 像素緩衝區。
+2. **Wu 演算法粗篩**：建立 $32 \times 32 \times 32$ 的 3D RGB 直方體，沿方差最大軸遞迴切分，線性時間輸出 128 個粗篩色彩方塊。
+3. **Celebi 演算法精煉**：以 Wu 質心為初始起點，在 CIELAB 空間執行加權平方均值（Wsmeans）迭代（$\le 10$ 次高精度收斂）。
+4. **美學雙因子評分**：結合像素佔比與彩度權重，過濾 $C < 5.0$ 灰色噪點，排序篩選出 $1 \sim 4$ 個候選種子色。
+5. **Dislike 厭惡色修正**：檢測 $H \in [90^\circ, 111^\circ]$ 暗黃綠區間，自動將明度 Tone 提亮至 $70$，輸出最終主題種子色。
+
+### 2.1 像素預處理與降採樣性能防禦
+
+一張 $1080\text\{p}$ 圖像包含超過 207 萬個像素點。若直接對全量像素執行 K-Means 聚類，演算法複雜度 $O(N \cdot K \cdot I)$ 會導致瀏覽器主線程阻塞 $300\sim 800\text\{ms}$，造成嚴重的 UI 卡頓與掉幀。
+
+圖像像素取樣的防禦核心在於：**透過等比降採樣將最大計算邊界鎖定在 $128 \times 128$（至多 16,384 像素）**。經驗上在 $16\text\{k}$ 規模取樣下，直方圖色相偏差約 $\lt 2\%$（來源：MCU quantizer 文檔），完全滿足主題提取。小圖不放大以避免插值偽色，`getContext('2d', {willReadFrequently: true})` 可免 Chromium 警告。
+
+```typescript
+// image-pixel-sampler.ts
+export class ImagePixelSampler {
+    static sampleImage(
+        image: CanvasImageSource,
+        sourceWidth: number,
+        sourceHeight: number,
+        options: SamplerOptions = {}
+    ): Uint32Array {
+        const targetWidth = options.targetWidth ?? 128
+        const targetHeight = options.targetHeight ?? 128
+        const alphaThreshold = options.alphaThreshold ?? 250
+
+        const scale = Math.min(targetWidth / sourceWidth, targetHeight / sourceHeight, 1.0)
+        const drawWidth = Math.max(1, Math.round(sourceWidth * scale))
+        const drawHeight = Math.max(1, Math.round(sourceHeight * scale))
+
+        const canvas = typeof OffscreenCanvas !== 'undefined'
+            ? new OffscreenCanvas(drawWidth, drawHeight)
+            : document.createElement('canvas')
+
+        canvas.width = drawWidth
+        canvas.height = drawHeight
+
+        const ctx = canvas.getContext('2d', { willReadFrequently: true } as unknown as CanvasRenderingContext2DSettings) as CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D
+        if (!ctx) {
+            throw new Error('無法創建 2D 渲染上下文')
+        }
+
+        ctx.drawImage(image, 0, 0, drawWidth, drawHeight)
+        const imageData = ctx.getImageData(0, 0, drawWidth, drawHeight)
+        const data = imageData.data
+        const totalPixels = drawWidth * drawHeight
+
+        const argbPixels = new Uint32Array(totalPixels)
+        let validCount = 0
+
+        for (let i = 0; i < data.length; i += 4) {
+            const r = data[i]
+            const g = data[i + 1]
+            const b = data[i + 2]
+            const a = data[i + 3]
+
+            // 剔除透明與半透明邊緣像素，防止背景噪點污染直方圖
+            if (a >= alphaThreshold) {
+                argbPixels[validCount++] =
+                    (((a & 0xff) << 24) | ((r & 0xff) << 16) | ((g & 0xff) << 8) | (b & 0xff)) >>> 0
+            }
+        }
+        return argbPixels.subarray(0, validCount)
+    }
+}
+```
+
+---
+
+### 2.2 QuantizerWu 與 QuantizerCelebi 雙階段量化內核
+
+在有限的色彩預算（128 色）內代表原圖，單一演算法難以兼顧運算速度與聚類精度：
+
+- **Xiaolin Wu 演算法（1991）**：建立 $32 \times 32 \times 32$ 的 3D RGB 直方體（每個通道 5 位量化），計算一階矩、二階矩與方差。演算法沿著方差最大的空間軸遞迴切分立方體，能在 $O(N)$ 線性時間內產出 128 個粗篩色彩方塊，速度極快，但在色彩邊界容易產生量化色帶。
+- **Wsmeans 演算法（Celebi, 2011）**：傳統 K-Means 演算法對初始質心高度敏感，隨機選點易陷入局部最優解，需迭代數十次。Celebi 演算法創新性地**將 Wu 演算法切分出的 128 個方塊質心作為 K-Means 的初始起點**，並在 CIELAB 感知均勻空間內依照像素權重進行加權平方均值（Wsmeans）迭代，僅需 $\le 10$ 次迭代即可高精度收斂。
+
+```typescript
+// dual-stage-quantizer.ts
+export class DualStageQuantizer {
+    static quantize(pixelBuffer: Uint32Array, maxColors: number = 128): Map<number, number> {
+        if (pixelBuffer.length === 0) {
+            return new Map<number, number>()
+        }
+        return QuantizerCelebi.quantize(pixelBuffer as unknown as number[], maxColors)
+    }
+}
+```
+
+---
+
+### 2.3 Score.score 美學評分矩陣
+
+聚類輸出的色彩質心直方圖並不能直接用作 UI 主題色。在真實壁紙中，像素佔比最大的往往是背景噪點（如大面積的灰白牆壁、陰天天空或黑色陰影），缺乏視覺吸引力。
+
+MCU 的 `Score.score` 採用了雙因子加權評分矩陣：
+
+1. **佔比權重**：衡量該色彩在圖像中的空間覆蓋率。
+2. **彩度權重**：衡量該色彩的飽和度鮮明程度。人眼天生偏好鮮活色彩作為視覺焦點，高彩度色彩在評分中獲得非線性指數加權。
+3. **無效噪點過濾**（`score.ts: CUTOFF_CHROMA 5.0`，設計側建議灰閾 `≈16`）：
+   - 原始碼剔除 $C < 5.0$ 極低飽和 + `CUTOFF_EXCITED / TARGET_CHROMA 48` 加權，`filter:true` 時設計側建議視 $C < 16$ 為平淡灰。
+   - $T < 10$ / $T > 95$ 為設計側極端明度建議，非 `Score` 硬閾。
+
+```typescript
+// aesthetic-scorer.ts
+export class AestheticScorer {
+    static score(
+        quantizedColors: Map<number, number>,
+        options: ScorerOptions = {}
+    ): number[] {
+        const desiredCount = options.desiredCount ?? 4
+        const fallbackArgb = options.fallbackArgb ?? 0xff6750a4
+        const filterContent = options.filterContent ?? true
+
+        if (quantizedColors.size === 0) {
+            return [fallbackArgb]
+        }
+
+        const rankedColors = Score.score(quantizedColors, {
+            desired: desiredCount,
+            fallbackColorARGB: fallbackArgb,
+            filter: filterContent
+        })
+
+        return rankedColors.length > 0 ? rankedColors : [fallbackArgb]
+    }
+}
+```
+
+---
+
+### 2.4 Dislike 静默種子色矯正
+
+在色彩心理學研究中，人類對特定區間的暗黃綠色具有本能的排斥與厭惡反應（生物學上常與腐敗物質、病菌或有毒植物聯想相關）。
+
+MCU 內建了 `DislikeAnalyzer` 檢測機制（源：`dislike/dislike_analyzer.ts`，`Palmer Schloss 2010`）：
+
+- **危險區間判定**：色相 Hue 在 $90.0^\circ \sim 111.0^\circ$ 之間，彩度 Chroma $> 16.0$，且 Tone $< 65.0$。
+- **靜默修正邏輯**：當種子色落入此區間時，`DislikeAnalyzer.fixIfDisliked` 會將 Tone 提升至 $70.0$（經 `Hct` Solver 重鉗制，`chroma` 可能被 sRGB 邊界壓縮，非嚴格保持），原本沉悶壓抑的泥濘暗綠被提亮為清新明亮的檸檬草綠，保證 UI 主題的親和力。
+
+```typescript
+// dislike-fixer.ts
+export class DislikeFixer {
+    static isDisliked(hct: Hct): boolean {
+        return DislikeAnalyzer.isDisliked(hct)
+    }
+
+    static fixIfDisliked(hct: Hct): Hct {
+        return DislikeAnalyzer.fixIfDisliked(hct)
+    }
+
+    static fixArgbIfDisliked(argb: number): number {
+        const hct = Hct.fromInt(argb)
+        const fixed = this.fixIfDisliked(hct)
+        return fixed.toInt()
+    }
+}
+```
+
+---
+
+## 3. 動態色彩求值內核：DAG、Variant 矩陣與調色板注入
+
+### 3.1 MaterialDynamicColors 聲明式依賴圖
+
+在現代設計系統中，UI 色彩並非孤立存在的固定色值，而是存在嚴格的**層疊與語義依賴關係**：
+
+- 文字前景 `onPrimary` 必須依賴其承載容器 `primary` 的實際 Tone 進行動態避讓。
+- 邊框 `outline` 必須依賴背景 `surface` 的明暗狀態確保邊界清晰。
+
+若以靜態色表硬編碼，在面對深色模式、高對比度模式切換時，色彩關係必然崩潰。MCU 採用了 **DAG** 架構：每個 `DynamicColor` 節點宣告自己的調色板來源、Tone 回調函數、背景依賴節點與對比度約束曲線。調用 `node.getArgb(scheme)` 時，系統 **lazy 遞迴 `getTone()` 並備忘（memo）**，非全局拓撲排序，依賴鏈按需求值。
+
+```typescript
+// dynamic-color-dag.ts
+export class DynamicColorDagEvaluator {
+    static createPrimaryNode(): DynamicColor {
+        return DynamicColor.fromPalette({
+            name: 'primary',
+            palette: (s) => s.primaryPalette,
+            tone: (s) => s.isDark ? 80 : 40,
+            isBackground: false,
+            background: (s) => (s as unknown as { colors: { surface(): DynamicColor } }).colors.surface(),
+            contrastCurve: () => new ContrastCurve(3, 4.5, 7, 11)
+        })
+    }
+
+    static evaluateNode(colorNode: DynamicColor, scheme: DynamicScheme): number {
+        return colorNode.getArgb(scheme)
+    }
+}
+```
+
+在 MD3 容器架構中，Google 正式廢棄了傳統半透明疊加的 `Surface Tint` 機制，全面轉向 **5 級實體 Surface Container 階梯**（`Lowest` $\to$ `Low` $\to$ `Container` $\to$ `High` $\to$ `Highest`）。實體色階徹底消除了半透明圖層混合導致的 Tone 漂移與 GPU 合成負擔。
+
+---
+
+### 3.2 ContrastCurve 分段線性插值與真實 DynamicColor 求值鏈
+
+在無障礙輔助功能中，使用者可在系統設定中自由調節對比度等級（從 $-1.0$ 低對比度到 $+1.0$ 極限對比度）。
+
+`ContrastCurve` 透過 4 個關鍵錨點定義色彩在不同無障礙設定下的行為：
+
+- $c = -1.0$：低對比度
+- $c = 0.0$：標準預設
+- $c = 0.5$：中等增強
+- $c = 1.0$：極限高對比
+
+真實求值鏈：`ContrastCurve.get(c)` 在相鄰錨點間線性插值得到目標比值，再由 `DynamicColor.getTone()` 以 `backgroundTone` 為基準呼叫 `Contrast.lighter/darker` 試探滿足比值的 Tone。當 `c < 0` 時前景向背景收斂，高對比時比值驅動向 `0/100` 極值；`ΔTone` 底線由 `DynamicColor` 極性與 `ToneDeltaPair` 的 `awkward zone 49/65(2025)` 鉗制保證，非 `ContrastCurve` 屬性（源：`dynamic_color.ts`）。
+
+```typescript
+// contrast-curve-solver.ts
+export class ContrastCurveSolver {
+    static createCurve(low: number, normal: number, medium: number, high: number): ContrastCurve {
+        return new ContrastCurve(low, normal, medium, high)
+    }
+
+    static getContrast(curve: ContrastCurve, contrastLevel: number): number {
+        return curve.get(contrastLevel)
+    }
+}
+```
+
+---
+
+### 3.3 Variant 9 大變體與 HCT 三維度控制權限
+
+MD3 提供了 9 種視覺風格變體。不同變體的核心差異在於對輸入種子色的 **Hue、Chroma、Tone** 三維度控制權限。
+
+#### 變體選型決策路徑
+
+- **需保留種子色原始彩度與明度（透傳型）**：
+  - 需互補色 Tertiary $\to$ `FIDELITY`（強品牌識別場景）
+  - 需類似色 Tertiary $\to$ `CONTENT`（媒體圖像動態取色）
+- **需極致純灰階（歸零型）**：
+  - 彩度歸零 $C = 0$ $\to$ `MONOCHROME`（墨水屏、極簡與高專注模式）
+- **需遵循規範標準覆蓋（覆蓋型）**：
+  - 經典平衡預設 $\to$ `TONAL_SPOT`（Android 預設標準）
+  - 高飽和活力發色 $\to$ `VIBRANT`（影音娛樂、遊戲）
+  - 大膽色相跳躍對比 $\to$ `EXPRESSIVE`（社交分享、創意設計）
+  - 低飽和嚴謹中性 $\to$ `NEUTRAL`（生產力工具、文檔系統）
+  - 固定冷暖偏置 $\to$ `FRUIT_SALAD` / `RAINBOW`（個性化主題）
+
+#### 各變體 HCT 三維度約束矩陣
+
+| Variant       | Hue                                               | Chroma                                                                   | Tone                                                   | 核心應用場景       |
+| :------------ | :------------------------------------------------ | :----------------------------------------------------------------------- | :----------------------------------------------------- | :----------------- |
+| `TONAL_SPOT`  | **Primary 繼承**，Tertiary $+60^\circ$            | **覆蓋**：Primary 36，Secondary 16，Tertiary 24                          | 語義錨定 40/80                                         | 通用 UI 預設       |
+| `VIBRANT`     | 分段色溫旋轉                                      | **覆蓋**：Primary 物理最大值（max attainable，非 200）*，Secondary 24-56 | 語義錨定 40/80                                         | 影音娛樂、遊戲     |
+| `EXPRESSIVE`  | Primary $+240^\circ$，Secondary/Tertiary 色溫跳躍 | **覆蓋**：Primary 40-48，Secondary 16-24                                 | 語義錨定 40/80                                         | 社交分享、創意設計 |
+| `FIDELITY`    | **保留** $H_\{\text\{seed}}$，Tertiary 互補色       | **透傳**：Primary $= C_\{\text\{seed}}$                                    | **透傳**：`primaryContainer` $= T_\{\text\{seed}} \pm 5$ | 嚴格品牌色識別     |
+| `CONTENT`     | **保留** $H_\{\text\{seed}}$，Tertiary 類似色       | **透傳**：Primary $= C_\{\text\{seed}}$                                    | **透傳**：`primaryContainer` $= T_\{\text\{seed}} \pm 5$ | 媒體圖像內容提取   |
+| `NEUTRAL`     | **保留** $H_\{\text\{seed}}$                        | **壓縮**：Primary 8-12，Secondary 4-8                                    | 語義錨定 40/80                                         | 辦公文檔、開發工具 |
+| `MONOCHROME`  | 忽略                                              | **歸零** $C = 0$                                                         | 純灰階階梯                                             | 墨水屏、高專注模式 |
+| `FRUIT_SALAD` | 固定旋轉 $-50^\circ$                              | **覆蓋**：Primary 48，Secondary/Tertiary 36                              | 語義錨定 40/80                                         | 生活風格、暖色調   |
+| `RAINBOW`     | Tertiary $+60^\circ$                              | **覆蓋**：Primary 48，Secondary 16，Tertiary 24                          | 語義錨定 40/80                                         | 多彩漸層、個性主題 |
+
+變體中的色相旋轉並非寫死的固定常數，底層均透過 `TemperatureCache` 在 CAM16 色環上依據色溫梯度（類似色與互補色）進行熱力學推導（* 經 `TemperatureCache` 等效角，見 3.3(b)）。
+
+```typescript
+// dynamic-scheme-factory.ts
+export class DynamicSchemeFactory {
+    static createScheme(options: SchemeCreationOptions): DynamicScheme {
+        const {
+            sourceColorHct,
+            variant = Variant.TONAL_SPOT,
+            isDark = false,
+            contrastLevel = 0.0,
+            primaryPalette,
+            secondaryPalette,
+            tertiaryPalette,
+            neutralPalette,
+            neutralVariantPalette,
+            errorPalette
+        } = options
+
+        return new DynamicScheme({
+            sourceColorHct,
+            variant,
+            isDark,
+            contrastLevel,
+            specVersion: '2025',
+            platform: 'phone',
+            primaryPalette,
+            secondaryPalette,
+            tertiaryPalette,
+            neutralPalette,
+            neutralVariantPalette,
+            errorPalette
+        } as unknown as ConstructorParameters<typeof DynamicScheme>[0])
+    }
+}
+```
+
+#### 3.3(b) TemperatureCache 熱力學色溫推導（正式）
+
+9 大 Variant 的色相旋轉均非固定角，而是經 `TemperatureCache` 在 CAM16 色環上按色溫梯度推導。`analogous` 取鄰近暖冷色、`complement` 取最遠對立色，`rawTemperature` 與 `relativeTemperature` 提供歸一化熱力學度量，是 `TONAL_SPOT` Tertiary $+60^\circ$ 等效角的真實來源。
+
+```typescript
+// temperature-analogous.ts
+export class TemperatureAnalogous {
+    static analogous(hct: Hct, count = 5, divisions = 12): Hct[] {
+        const cache = new TemperatureCache(hct)
+        return cache.analogous(count, divisions)
+    }
+
+    static complement(hct: Hct): Hct {
+        const cache = new TemperatureCache(hct)
+        return cache.complement
+    }
+
+    static rawTemperature(hct: Hct): number {
+        return TemperatureCache.rawTemperature(hct)
+    }
+}
+```
+
+---
+
+### 3.4 自定義 TonalPalette 內核機制
+
+`TonalPalette` 代表一條以固定色相與彩度為軸、由 0 到 100 階梯明度構成的色彩階梯。
+
+由於 sRGB 色彩空間在 HCT 空間中呈現高度不規則的三維凸包形態，特定色相在高 Tone 下可能無法達到目標 Chroma（例如黃色在 Tone 85 時具備極高彩度，但在 Tone 20 時彩度空間極小；藍色則相反）。
+
+`TonalPalette.fromHueAndChroma` 的核心流程：
+
+1. **KeyColor 二分搜尋**：以 Tone 50 為中心展開二分搜尋，尋找能夠容納目標 Chroma 的最大色域錨點。
+2. **黃色 Tone 99 邊界平滑**：在 sRGB 邊界渲染黃色 Tone 99 時，CAM16 浮點計算容易產生通道溢出鋸齒。MCU 在此特例下取 Tone 98 與 Tone 100 的 RGB 均值平滑輸出。
+
+```typescript
+// custom-tonal-palette.ts
+export class CustomTonalPaletteBuilder {
+    static fromHueAndChroma(hue: number, chroma: number): TonalPalette {
+        return TonalPalette.fromHueAndChroma(hue, chroma)
+    }
+
+    static fromHex(hex: string): TonalPalette {
+        const argb = argbFromHex(hex)
+        return TonalPalette.fromInt(argb)
+    }
+
+    static createBrandPalette(options: BrandPaletteOptions): {
+        basePalette: TonalPalette
+        getTone: (tone: number) => number
+        getToneHex: (tone: number) => string
+    } {
+        const { hue, chroma, overrides = [] } = options
+        const basePalette = TonalPalette.fromHueAndChroma(hue, chroma)
+        const overrideMap = new Map<number, number>()
+
+        for (const item of overrides) {
+            overrideMap.set(item.tone, argbFromHex(item.hex))
+        }
+
+        const getTone = (tone: number): number => {
+            const overridden = overrideMap.get(tone)
+            if (overridden !== undefined) return overridden
+            return basePalette.tone(tone)
+        }
+
+        const getToneHex = (tone: number): string => hexFromArgb(getTone(tone))
+
+        return { basePalette, getTone, getToneHex }
+    }
+}
+```
+
+---
+
+### 3.5 自定義 DynamicScheme 與調色板依賴注入
+
+在企業級 Design System 中，品牌通常具備嚴格定義的色彩規範。`DynamicSchemeOptions` 支援注入自定義的 6 大調色板（`primary`、`secondary`、`tertiary`、`neutral`、`neutralVariant`、`error`），直接跳過預設的色相旋轉與彩度壓縮，實現品牌調色板直通。
+
+```typescript
+// custom-dynamic-scheme.ts
+export class CustomDynamicSchemeBuilder {
+    static buildCustomScheme(config: CustomThemeConfig): DynamicScheme {
+        const {
+            brandPrimaryHex,
+            brandSecondaryHex,
+            brandTertiaryHex,
+            neutralHue = 240,
+            neutralChroma = 4,
+            isDark = false,
+            contrastLevel = 0.0
+        } = config
+
+        const primaryHct = Hct.fromInt(argbFromHex(brandPrimaryHex))
+        const secondaryHct = Hct.fromInt(argbFromHex(brandSecondaryHex))
+        const tertiaryHct = Hct.fromInt(argbFromHex(brandTertiaryHex))
+
+        const primaryPalette = TonalPalette.fromHueAndChroma(primaryHct.hue, primaryHct.chroma)
+        const secondaryPalette = TonalPalette.fromHueAndChroma(secondaryHct.hue, secondaryHct.chroma)
+        const tertiaryPalette = TonalPalette.fromHueAndChroma(tertiaryHct.hue, tertiaryHct.chroma)
+        const neutralPalette = TonalPalette.fromHueAndChroma(neutralHue, neutralChroma)
+        const neutralVariantPalette = TonalPalette.fromHueAndChroma(neutralHue, neutralChroma * 2)
+
+        return new DynamicScheme({
+            sourceColorHct: primaryHct,
+            variant: Variant.FIDELITY,
+            isDark,
+            contrastLevel,
+            specVersion: '2025',
+            platform: 'phone',
+            primaryPalette,
+            secondaryPalette,
+            tertiaryPalette,
+            neutralPalette,
+            neutralVariantPalette
+        } as unknown as ConstructorParameters<typeof DynamicScheme>[0])
+    }
+
+    static createCustomSemanticRole(
+        name: string,
+        paletteSelector: (scheme: DynamicScheme) => TonalPalette
+    ): DynamicColor {
+        return DynamicColor.fromPalette({
+            name,
+            palette: paletteSelector,
+            tone: (scheme) => (scheme.isDark ? 80 : 40),
+            isBackground: false,
+            background: (scheme) => (scheme as unknown as { colors: { surface(): DynamicColor } }).colors.surface(),
+            contrastCurve: () => new ContrastCurve(3.0, 4.5, 7.0, 11.0)
+        })
+    }
+}
+```
+
+---
+
+### 3.6 擴展色注入與 Blend.harmonize 調和
+
+在複雜業務場景中，產品往往需要擴展自定義色彩（如成功綠、警示橙、VIP 金）。若直接將外部自定義色置入動態主題介面中，容易產生強烈的色溫衝突與視覺割裂感。
+
+`Blend.harmonize` 在 CAM16 色彩空間內執行色彩調和：
+
+1. 計算自定義設計色與主種子色之間的色相夾角 $\Delta\theta$。
+2. 將設計色色相向主種子色方向旋轉一定比例，但**將最大旋轉幅度嚴格限制在 $\le 15.0^\circ$ 以內**。
+3. 既保留了該語義色的核心辨識特徵（紅依舊是紅、綠依舊是綠），又讓其色溫微妙地融入整體動態主題氛圍中。
+
+```typescript
+// color-harmonizer.ts
+export class ColorHarmonizer {
+    static harmonize(designColorArgb: number, sourceColorArgb: number): number {
+        return Blend.harmonize(designColorArgb, sourceColorArgb)
+    }
+}
+```
+
+每個擴展色經過調和後，自動派生為 4 個標準語義角色：`customColor`、`onCustomColor`、`customColorContainer`、`onCustomColorContainer`：
+
+```typescript
+// custom-color-palette.ts
+export class CustomColorPaletteDeriver {
+    static deriveCustomColor(
+        config: CustomColorConfig,
+        sourceSeedHex: string
+    ): CustomColorThemeResult {
+        const sourceSeedArgb = argbFromHex(sourceSeedHex)
+        const designArgb = argbFromHex(config.valueHex)
+
+        const effectiveArgb = config.blend
+            ? Blend.harmonize(designArgb, sourceSeedArgb)
+            : designArgb
+
+        const hct = Hct.fromInt(effectiveArgb)
+        const palette = TonalPalette.fromHueAndChroma(hct.hue, hct.chroma)
+
+        return {
+            name: config.name,
+            light: {
+                color: hexFromArgb(palette.tone(40)),
+                onColor: hexFromArgb(palette.tone(100)),
+                colorContainer: hexFromArgb(palette.tone(90)),
+                onColorContainer: hexFromArgb(palette.tone(10))
+            },
+            dark: {
+                color: hexFromArgb(palette.tone(80)),
+                onColor: hexFromArgb(palette.tone(20)),
+                colorContainer: hexFromArgb(palette.tone(30)),
+                onColorContainer: hexFromArgb(palette.tone(90))
+            }
+        }
+    }
+}
+```
+
+---
+
+## 4. 工業級 TypeScript Token 編譯器與現代 CSS 架構
+
+### 4.1 三層 Token 模型與 W3C DTCG 規範映射
+
+為了解耦設計規格與代碼實作，MD3 建立了三層 Token 架構：
+
+1. **Reference Tokens**：定義純粹的物理調色板階梯（如 `md.ref.palette.primary.40 = #6750a4`）。
+2. **System Tokens**：定義上下文相關的語義角色（如 `md.sys.color.primary`），隨淺色、深色及對比度模式切換而動態指向不同的 Reference Token。
+3. **Component Tokens**：綁定具體 UI 組件的視覺屬性（如 `md.comp.filled-button.container.color = md.sys.color.primary`）。
+
+編譯器遵循 W3C DTCG 標準格式導出，確保 Figma Tokens Studio 與前端工程保持完全一致的單一事實來源 SSOT：
+
+```typescript
+// dtcg-token-exporter.ts
+export class DtcgTokenExporter {
+    static exportDtcg(scheme: DynamicScheme): { md: DtcgTokenGroup } {
+        const tonalTones = [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 95, 99, 100]
+        const refPrimary: DtcgTokenGroup = {}
+
+        for (const t of tonalTones) {
+            refPrimary[`${t}`] = {
+                $value: hexFromArgb(scheme.primaryPalette.tone(t)),
+                $type: 'color',
+                $description: `Primary Tonal Palette tone ${t}`
+            }
+        }
+
+        const c = (scheme as unknown as { colors: { primary(): DynamicColor; onPrimary(): DynamicColor; primaryContainer(): DynamicColor; surface(): DynamicColor; surfaceContainer(): DynamicColor; onSurface(): DynamicColor; errorContainer(): DynamicColor } }).colors
+        const sysColor: DtcgTokenGroup = {
+            primary: { $value: hexFromArgb(c.primary().getArgb(scheme)), $type: 'color', $description: '系統主色' },
+            onPrimary: { $value: hexFromArgb(c.onPrimary().getArgb(scheme)), $type: 'color', $description: '主色前景' },
+            primaryContainer: { $value: hexFromArgb(c.primaryContainer().getArgb(scheme)), $type: 'color', $description: '主色容器' },
+            surface: { $value: hexFromArgb(c.surface().getArgb(scheme)), $type: 'color', $description: '基礎背景色' },
+            surfaceContainer: { $value: hexFromArgb(c.surfaceContainer().getArgb(scheme)), $type: 'color', $description: '預設容器層級' },
+            onSurface: { $value: hexFromArgb(c.onSurface().getArgb(scheme)), $type: 'color', $description: '表面文本' },
+            errorContainer: { $value: hexFromArgb(c.errorContainer().getArgb(scheme)), $type: 'color', $description: '錯誤容器' }
+        }
+        // 2025 全量：primaryDim/secondaryDim/tertiaryDim/errorDim、primaryFixed 系列、tertiaryContainer 等見 dtcg-token-exporter.ts 全量
+
+        return {
+            md: {
+                ref: { palette: { primary: refPrimary } },
+                sys: { color: sysColor }
+            }
+        }
+    }
+}
+```
+
+---
+
+### 4.2 狀態層 Token 原生生成
+
+MD3 規範定義了互動狀態層：Hover（$8\%$）、Focus（$10\%$）、Pressed（$10\%$）、Dragged（$16\%$）。
+
+傳統方案是在構建期預先計算靜態的帶透明度 RGBA 色值，導致 Token 數量呈倍數膨脹。現代 CSS 架構改用原生 `color-mix()` 函式，在瀏覽器渲染層實時動態合成狀態疊加層，完全省去運行時 JavaScript 計算：
+
+```typescript
+// state-layer-generator.ts
+export class StateLayerGenerator {
+    static generateCssMixRule(colorVarName: string, state: keyof StateLayerOpacities): string {
+        const percentage = Math.round(DEFAULT_STATE_OPACITIES[state] * 100)
+        return `color-mix(in srgb, var(${colorVarName}) ${percentage}%, transparent)`
+    }
+}
+```
+
+---
+
+### 4.3 現代 CSS 雙軌生成引擎
+
+現代行動裝置與高階顯示器普遍支援 Display-P3 廣色域（發色範圍比 sRGB 廣約 $25\%$，尤其在紅綠色域更純粹鮮豔）。
+
+CSS 編譯引擎採用雙軌漸進增強策略：
+
+- **標準軌**：以 sRGB Hex 作為全瀏覽器相容的基礎變數值。
+- **廣色域軌**：以 Display-P3 包裹於 `@supports (color: color(display-p3 1 1 1))` 條件規則內。**警告：下示 `r/255` 直映僅為示意近似，生產請經 `colorjs.io` 完成 sRGB linear → XYZ → P3 矩陣轉換**（MCU 本身不直接提供 P3 輸出，參見 [Color.js 色域映射文檔](https://colorjs.io/docs/gamut-mapping)），否則在 P3 螢幕上視覺等同 sRGB，失去廣色域意義。`oklch` 軌同理需 Oklab 真實轉換。
+
+```typescript
+// css-theme-compiler.ts — 2025 全量（scheme.colors）+ includeDisplayP3 示意
+export class CssThemeCompiler {
+    static getStandardRoles(scheme: DynamicScheme) {
+        const c = scheme.colors
+        return [
+            { token: '--md-sys-color-primary', dynamicColor: c.primary() },
+            { token: '--md-sys-color-surface', dynamicColor: c.surface() },
+            // ...全量 53 見 css-theme-compiler.ts getStandardRoles（primaryDim/Fixed/tertiaryContainer/errorContainer/background 等）
+        ]
+    }
+    static compile(scheme: DynamicScheme, options: ThemeCompilerOptions = {}): string {
+        const selector = options.selector ?? ':root'
+        const includeP3 = options.includeDisplayP3 ?? true
+        const srgbLines: string[] = []
+        const p3Lines: string[] = []
+
+        for (const { token, dynamicColor } of this.getStandardRoles(scheme)) {
+            if (!dynamicColor) continue
+            const argb = dynamicColor.getArgb(scheme)
+            srgbLines.push(`  ${token}: ${hexFromArgb(argb)};`)
+
+            if (includeP3) {
+                // 警告：示意近似，生產請用 colorjs.io sRGB→P3 矩陣
+                const r = (redFromArgb(argb) / 255).toFixed(4)
+                const g = (greenFromArgb(argb) / 255).toFixed(4)
+                const b = (blueFromArgb(argb) / 255).toFixed(4)
+                p3Lines.push(`    ${token}: color(display-p3 ${r} ${g} ${b});`)
+            }
+        }
+
+        let css = `${selector} {\n${srgbLines.join('\n')}\n}`
+        if (includeP3 && p3Lines.length > 0) {
+            css += `\n\n@supports (color: color(display-p3 1 1 1)) {\n  ${selector} {\n${p3Lines.join('\n')}\n  }\n}`
+        }
+        return css
+    }
+}
+```
+
+---
+
+### 4.4 局部主題化容器
+
+在大型前端應用中，常有局部區域需具備獨立主題（例如影音播放卡片、側邊欄專屬配色）。
+
+透過 CSS 變數的自然層疊特性，只需在局部選擇器（如 `[data-theme='media-player']`）下重新指派變數值，子節點即可自動繼承局部主題，無需在 DOM 中掛載額外的根節點實例：
+
+```typescript
+// scoped-theme-builder.ts — 2025 實例（8 示例，全量請用 CssThemeCompiler）
+export class ScopedThemeBuilder {
+    static buildScopeCss(scheme: DynamicScheme, scopeSelector: string, customPrefix = '--md-sys-color'): string {
+        const c = scheme.colors
+        const tokens: Record<string, string> = {
+            [`${customPrefix}-primary`]: hexFromArgb(c.primary().getArgb(scheme)),
+            [`${customPrefix}-on-primary`]: hexFromArgb(c.onPrimary().getArgb(scheme)),
+            [`${customPrefix}-primary-container`]: hexFromArgb(c.primaryContainer().getArgb(scheme)),
+            [`${customPrefix}-on-primary-container`]: hexFromArgb(c.onPrimaryContainer().getArgb(scheme)),
+            [`${customPrefix}-surface`]: hexFromArgb(c.surface().getArgb(scheme)),
+            [`${customPrefix}-surface-container`]: hexFromArgb(c.surfaceContainer().getArgb(scheme)),
+            [`${customPrefix}-on-surface`]: hexFromArgb(c.onSurface().getArgb(scheme)),
+            [`${customPrefix}-outline`]: hexFromArgb(c.outline().getArgb(scheme))
+        }
+        return `${scopeSelector} {\n${Object.entries(tokens).map(([k, v]) => `  ${k}: ${v};`).join('\n')}\n}`
+    }
+}
+```
+
+---
+
+### 4.5 附：類型安全 — 嚴格類型生成器
+
+為了防止在大型專案中因手寫 CSS 變數名稱錯誤而導致樣式失效，編譯管線提供 TypeScript 模板字面量映射型別，在編譯期即鎖定合法的 Token 鍵名（屬 DX 輔助，非 Token/CSS 本體）：
+
+```typescript
+// type-definition-generator.ts — 完整 Role 聯合 + 映射
+export type SystemColorRole =
+    | 'primary' | 'onPrimary' | 'primaryContainer' | 'onPrimaryContainer'
+    | 'secondary' | 'onSecondary' | 'secondaryContainer' | 'onSecondaryContainer'
+    | 'tertiary' | 'onTertiary' | 'surface' | 'surfaceDim' | 'surfaceBright'
+    | 'surfaceContainerLowest' | 'surfaceContainerLow' | 'surfaceContainer'
+    | 'surfaceContainerHigh' | 'surfaceContainerHighest'
+    | 'onSurface' | 'onSurfaceVariant' | 'outline' | 'outlineVariant' | 'error' | 'onError'
+
+export type CamelToKebabCase<S extends string> = S extends `${infer T}${infer U}`
+    ? `${T extends Capitalize<T> ? '-' : ''}${Lowercase<T>}${CamelToKebabCase<U>}`
+    : S
+
+export type SystemColorCssVarName<Role extends SystemColorRole> =
+    `--md-sys-color-${CamelToKebabCase<Role>}`
+
+export type SystemColorCssTokenMap = {
+    [Role in SystemColorRole as SystemColorCssVarName<Role>]: string
+}
+export type MaterialThemeTokens = SystemColorCssTokenMap
+```
+
+---
+
+### 4.6 Tailwind CSS 輕量接入指引
+
+Tailwind CSS v4 引入了基於原生 CSS 變數的 `@theme` 指令。透過將 `--md-sys-color-*` 直接註冊至 `@theme`，前端工程無需安裝任何 JS 外掛即可直接使用標準工具類（如 `bg-primary`、`text-on-primary`、`border-outline`）：
+
+```css
+/* tailwind-v4-theme.css — 建議以腳本全量生成 25+ 色 */
+@theme {
+    --color-primary: var(--md-sys-color-primary);
+    --color-on-primary: var(--md-sys-color-on-primary);
+    --color-surface: var(--md-sys-color-surface);
+    --color-surface-container: var(--md-sys-color-surface-container);
+    --color-on-surface: var(--md-sys-color-on-surface);
+    --color-outline: var(--md-sys-color-outline);
+}
+/* 全量示例：scheme.colors 全量生成 → --color-${kebab(k)}: var(--md-sys-color-${kebab(k)}) */
+```
+
+---
+
+### 4.7 Elevation Tokens — 色彩化高程與陰影（2025 `specVersion`）
+
+MD3 捨棄過去以 Elevation dp 為半透明覆蓋層的做法，改為預設固化 Tone 階梯（2025 `specVersion` 下由 `neutralPalette` 演算，非固定常量）：
+
+- **淺色模式**：高程越高，容器 Tone 逐漸降低（`98 → 90` 示意，實際由 `surfaceContainer*` 求值）。
+- **深色模式**：高程越高，容器 Tone 逐漸升高（`6 → 22` 示意）。
+
+```typescript
+// elevation-theme-matrix.ts
+export class ElevationThemeMatrix {
+    static readonly LIGHT_TONE_STEPS = {
+        level0: 98, level1: 96, level2: 94, level3: 92, level4: 90
+    }
+
+    static readonly DARK_TONE_STEPS = {
+        level0: 6, level1: 10, level2: 12, level3: 17, level4: 22
+    }
+}
+```
+
+#### 雙層色彩化陰影
+
+真實物理世界的光照陰影由直射光與環境反射光構成。陰影生成器採用雙層結構：
+
+1. **Key Shadow**：純黑低透明度，定義陰影的清晰幾何邊界。
+2. **Ambient Shadow**：利用 `color-mix()` 注入 $6\% \sim 14\%$ 的主色環境光，高程越高染色越濃郁。
+
+```typescript
+// chromatic-shadow-builder.ts
+export class ChromaticShadowBuilder {
+    static buildElevationShadow(level: number): string {
+        const configs = [
+            { key: '0px 1px 2px rgba(0,0,0,0.15)', amb: '0px 1px 3px 1px', pct: 6 },
+            { key: '0px 1px 2px rgba(0,0,0,0.15)', amb: '0px 2px 6px 2px', pct: 8 },
+            { key: '0px 1px 3px rgba(0,0,0,0.18)', amb: '0px 4px 8px 3px', pct: 10 },
+            { key: '0px 2px 3px rgba(0,0,0,0.18)', amb: '0px 6px 10px 4px', pct: 12 },
+            { key: '0px 4px 4px rgba(0,0,0,0.20)', amb: '0px 8px 12px 6px', pct: 14 }
+        ]
+        const { key, amb, pct } = configs[level - 1] ?? configs[0]
+        return `${key}, ${amb} color-mix(in srgb, var(--md-sys-color-primary) ${pct}%, transparent)`
+    }
+}
+```
+
+---
+
+## 5. 運行時性能、動效與無障礙防禦
+
+### 5.1 端到端閉環與 Web Worker 真零拷貝
+
+完整的端到端主題提取鏈路包含：`ImageBitmap` 創建 $\to$ Transfer $\to$ Worker 內 OffscreenCanvas 採樣 $\to$ Wu 粗篩 $\to$ Celebi 聚類 $\to$ 美學評分 $\to$ DAG 求值 $\to$ CSS 編譯。
+
+在主線程中執行像素量化會導致長達數十毫秒的長時間任務。**唯一真零拷貝路徑**為主線程 `createImageBitmap` 後以 `Transferable` 將 `ImageBitmap` 所有權移至 Worker，Worker 內以 `OffscreenCanvas` 完成採樣與量化，主線程僅負責微秒級 CSS 注入。`ArrayBuffer` 路徑僅當 `Uint32Array` 未經 `subarray` 截斷時為零拷貝，否則 `slice` 會拷貝：
+
+#### 主線程與 Worker 零拷貝時序
+
+1. **主線程轉移**：主線程調用 `createImageBitmap(img)`，透過 `postMessage({ bitmap }, [bitmap])` 以 Transferable 零拷貝轉移點陣圖所有權至 Worker。
+2. **Worker 計算**：Worker 內以 `OffscreenCanvas` 採樣（$128 \times 128$），執行 `QuantizerCelebi` 聚類與 `Score.score` 美學評分，向主線程發送 `seedColors`。
+3. **主線程注入**：主線程接收種子色生成 `DynamicScheme`，調用 `CssThemeCompiler.compile` 後經 `adoptedStyleSheets.replaceSync` 完成微秒級樣式表熱替換。
+
+```typescript
+// web-theme-orchestrator.ts — 推薦真零拷貝路徑
+export class WebThemeOrchestrator {
+    static async applyThemeFromImage(
+        imageElement: HTMLImageElement,
+        options: { workerBridge?: WorkerQuantizerBridge } = {}
+    ): Promise<number> {
+        let seedArgb: number
+        if (options.workerBridge) {
+            const bitmap = await createImageBitmap(imageElement)
+            const seeds = await options.workerBridge.quantizeFromImageBitmap(bitmap, 128, 1)
+            seedArgb = seeds[0] ?? 0xff6750a4
+        } else {
+            const w = imageElement.naturalWidth || imageElement.width
+            const h = imageElement.naturalHeight || imageElement.height
+            const pixels = ImagePixelSampler.sampleImage(imageElement, w, h)
+            const quant = QuantizerCelebi.quantize(pixels as unknown as number[], 128)
+            seedArgb = Score.score(quant, { desired: 1, filter: true })[0] ?? 0xff6750a4
+        }
+        const scheme = new DynamicScheme({
+            sourceColorHct: Hct.fromInt(seedArgb),
+            variant: Variant.TONAL_SPOT,
+            isDark: false,
+            contrastLevel: 0.0,
+            specVersion: '2025',
+            platform: 'phone'
+        } as unknown as ConstructorParameters<typeof DynamicScheme>[0])
+        const css = CssThemeCompiler.compile(scheme)
+        this.injectCss(css)
+        return seedArgb
+    }
+}
+```
+
+```typescript
+// quantizer.worker.ts — 接收 ImageBitmap，Worker 內採樣
+self.onmessage = (event: MessageEvent<WorkerRequestData>) => {
+    const { id, bitmap, buffer, maxColors = 128, desiredSeeds = 4 } = event.data
+    let pixels: Uint32Array
+    if (bitmap) {
+        pixels = sampleBitmapToArgb(bitmap) // OffscreenCanvas + getImageData
+        bitmap.close()
+    } else {
+        pixels = new Uint32Array(buffer!)
+    }
+    const quant = QuantizerCelebi.quantize(pixels as unknown as number[], maxColors)
+    const seeds = Score.score(quant, { desired: desiredSeeds, filter: true })
+    self.postMessage({ id, seedColors: seeds })
+}
+```
+
+```typescript
+// worker-bridge.ts — 條件零拷貝 + ImageBitmap 真零拷貝
+export class WorkerQuantizerBridge {
+    async quantizeAsync(pixelBuffer: Uint32Array, maxColors = 128, desiredSeeds = 4): Promise<number[]> {
+        const id = ++this.requestId
+        return new Promise((resolve) => {
+            this.pendingResolvers.set(id, resolve)
+            const raw = pixelBuffer.buffer as ArrayBuffer
+            const needsSlice = pixelBuffer.byteOffset !== 0 || pixelBuffer.byteLength !== raw.byteLength
+            const buffer = needsSlice ? raw.slice(pixelBuffer.byteOffset, pixelBuffer.byteOffset + pixelBuffer.byteLength) : raw
+            this.worker.postMessage({ id, buffer, maxColors, desiredSeeds }, [buffer])
+        })
+    }
+
+    async quantizeFromImageBitmap(bitmap: ImageBitmap, maxColors = 128, desiredSeeds = 4): Promise<number[]> {
+        const id = ++this.requestId
+        return new Promise((resolve) => {
+            this.pendingResolvers.set(id, resolve)
+            this.worker.postMessage({ id, bitmap, maxColors, desiredSeeds }, [bitmap])
+        })
+    }
+}
+```
+
+---
+
+### 5.2 二級整數 Hash LRU 快取池
+
+在 SPA 應用或高頻主題切換時，重複的種子色計算會造成大量的 CAM16 三角函數與迭代浪費。
+
+兩級快取架構（近似快取 1°/1 容差，精確場景請用 `Map<HctKey>`，`Math.round` 碰撞取整）：
+
+1. **一級快取**（Seed $\to$ DynamicScheme）：容量 64，鍵 `seedArgb ^ isDark ^ variantHash<<8 ^ contrastHash`（`contrastLevel` 變化需失效，`variant` 不同亦失效）。
+2. **二級快取**（HCT $\to$ ARGB）：容量 1024。利用位元運算將 Hue（9 位元）、Chroma（7 位元）、Tone（7 位元）壓縮為單一 23 位元整數 Hash 鍵，消除重複的 `Hct.from` 計算。
+
+```typescript
+// integer-hash-lru.ts — 近似快取 1°/1 容差，variant/contrastLevel 納入鍵
+export class TwoTierColorCache {
+    private schemeCache = new IntegerHashLruCache<DynamicScheme>(64)
+    private hctCache = new IntegerHashLruCache<number>(1024)
+
+    static hashHct(hue: number, chroma: number, tone: number): number {
+        const h = Math.round(hue) & 0x1ff
+        const c = Math.round(chroma) & 0x7f
+        const t = Math.round(tone) & 0x7f
+        return ((h << 14) | (c << 7) | t) >>> 0
+    }
+
+    getHctArgb(hue: number, chroma: number, tone: number): number {
+        const key = TwoTierColorCache.hashHct(hue, chroma, tone)
+        const cached = this.hctCache.get(key)
+        if (cached !== undefined) return cached
+        const argb = Hct.from(hue, chroma, tone).toInt()
+        this.hctCache.set(key, argb)
+        return argb
+    }
+
+    getScheme(seedArgb: number, isDark: boolean, variant = Variant.TONAL_SPOT, contrastLevel = 0.0): DynamicScheme {
+        const variantHash = variant as unknown as number
+        const contrastHash = Math.round(contrastLevel * 100) & 0xff
+        const k = (seedArgb ^ (isDark ? 0x80000000 : 0) ^ (variantHash << 8) ^ contrastHash) >>> 0
+        const cached = this.schemeCache.get(k)
+        if (cached) return cached
+        const scheme = new DynamicScheme({
+            sourceColorHct: Hct.fromInt(seedArgb),
+            variant,
+            isDark,
+            contrastLevel,
+            specVersion: '2025',
+            platform: 'phone'
+        } as unknown as ConstructorParameters<typeof DynamicScheme>[0])
+        this.schemeCache.set(k, scheme)
+        return scheme
+    }
+}
+```
+
+---
+
+### 5.3 原生防閃爍與微秒級 CSSOM 注入
+
+如果主題在 `DOMContentLoaded` 事件後才透過非同步方式注入，頁面在首屏載入時必然會出現明顯的白屏閃爍 FOUC。
+
+防禦方案：
+
+1. 在 HTML `<head>` 最前端放置微型同步內聯腳本，從 `localStorage` 讀取並首幀設定 `dark` class。
+2. 運行時採用現代 **Constructed Stylesheets**（`adoptedStyleSheets.replaceSync`），直接在微秒級熱替換樣式表，避免傳統建立/刪除 `<style>` 標籤引發的 DOM 重新掛載與重排。
+
+```typescript
+// anti-fouc-injector.ts — Chromium replaceSync + Firefox/Safari 回退
+export class AntiFoucInjector {
+    static injectAdoptedCss(cssText: string): void {
+        if ('adoptedStyleSheets' in document && typeof CSSStyleSheet !== 'undefined') {
+            try {
+                if (!this.sheet) {
+                    this.sheet = new CSSStyleSheet()
+                    document.adoptedStyleSheets = [...document.adoptedStyleSheets, this.sheet]
+                }
+                this.sheet.replaceSync(cssText)
+                return
+            } catch {
+                // replaceSync 拋異常回退
+            }
+        }
+        let tag = document.getElementById('anti-fouc-fallback-theme') as HTMLStyleElement | null
+        if (!tag) {
+            tag = document.createElement('style')
+            tag.id = 'anti-fouc-fallback-theme'
+            document.head.appendChild(tag)
+        }
+        tag.textContent = cssText
+    }
+}
+```
+
+---
+
+### 5.4 現代 View Transitions 與感知均勻流體過渡
+
+#### 1. 原生 View Transitions 與圓形擴散
+
+在使用者點擊切換主題時，利用原生 View Transitions API 捕獲新舊 DOM 快照，並以點擊座標 $(x, y)$ 為圓心計算覆蓋全視窗的最大外接圓半徑 $R = \sqrt\{\max(x, W-x)^2 + \max(y, H-y)^2}$，透過 `clip-path` 呈現圓形漣漪擴散動效：
+
+```typescript
+// circular-reveal-transition.ts — 含 SSR 與併發防抖守衛
+export class CircularRevealTransition {
+    private static isTransitioning = false
+
+    static async startReveal(
+        clickEvent: { clientX: number; clientY: number },
+        updateCallback: () => void | Promise<void>
+    ): Promise<void> {
+        if (typeof document === 'undefined' || !document.startViewTransition) {
+            await updateCallback()
+            return
+        }
+
+        if (this.isTransitioning) {
+            await updateCallback()
+            return
+        }
+
+        this.isTransitioning = true
+
+        try {
+            const { clientX: x, clientY: y } = clickEvent
+            const endRadius = Math.hypot(
+                Math.max(x, (typeof window !== 'undefined' ? window.innerWidth : 0) - x),
+                Math.max(y, (typeof window !== 'undefined' ? window.innerHeight : 0) - y)
+            )
+
+            const transition = document.startViewTransition(async () => {
+                await updateCallback()
+            })
+            await transition.ready
+
+            const anim = document.documentElement.animate(
+                {
+                    clipPath: [
+                        `circle(0px at ${x}px ${y}px)`,
+                        `circle(${endRadius}px at ${x}px ${y}px)`
+                    ]
+                },
+                {
+                    duration: 450,
+                    easing: 'cubic-bezier(0.05, 0.7, 0.1, 1.0)',
+                    pseudoElement: '::view-transition-new(root)',
+                    fill: 'forwards'
+                }
+            )
+
+            await Promise.allSettled([anim.finished, transition.finished])
+        } catch {
+            await updateCallback()
+        } finally {
+            this.isTransitioning = false
+        }
+    }
+}
+```
+
+#### 2. 感知均勻色彩補間
+
+傳統 RGB 通道線性插值在色相跨度超過 $180^\circ$ 時（例如由紅轉青），中間幀會經過灰色泥濘的「感知死區」。在 HCT 空間中鎖定 Tone 與 Chroma，色相沿著最短夾角弧度 $\Delta\text\{Hue} \in [-180^\circ, 180^\circ]$ 旋轉插值，確保過渡全程維持色彩飽和度：
+
+```typescript
+// perceptual-color-tween.ts
+export class PerceptualColorTween {
+    static interpolateHct(fromHct: Hct, toHct: Hct, progress: number): number {
+        const t = Math.max(0.0, Math.min(1.0, progress))
+
+        let deltaHue = (toHct.hue - fromHct.hue) % 360
+        if (deltaHue > 180) deltaHue -= 360
+        else if (deltaHue < -180) deltaHue += 360
+
+        const hue = (fromHct.hue + deltaHue * t + 360) % 360
+        const chroma = fromHct.chroma + (toHct.chroma - fromHct.chroma) * t
+        const tone = fromHct.tone + (toHct.tone - fromHct.tone) * t
+
+        return Hct.from(hue, chroma, tone).toInt()
+    }
+}
+```
+
+#### 3. 動態偏好防禦
+
+監聽系統級 `prefers-reduced-motion: reduce` 無障礙媒體查詢。當使用者啟用減少動態效果時，立即跳過所有動畫並同步完成狀態變更，避免引發前庭神經敏感使用者的眩暈不適：
+
+```typescript
+// reduced-motion-handler.ts — 含 SSR 守衛
+export class ReducedMotionHandler {
+    static async executeAdaptiveTransition(
+        animatedFn: () => Promise<void>,
+        instantFn: () => Promise<void> | void
+    ): Promise<void> {
+        const prefersReduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+        if (prefersReduced) {
+            await instantFn()
+        } else {
+            await animatedFn()
+        }
+    }
+}
+```
+
+---
+
+### 5.5 深度無障礙矩陣：APCA 與色覺障礙防禦
+
+#### 1. APCA 感知對比度演算法
+
+傳統 WCAG 2.1 對比度計算公式在深色背景亮字情境下存在嚴重的數學失真（常常在物理可辨時判定不合格，而在淺色背景暗字時放行不可辨色彩）。
+
+W3C WCAG 3.0 草案提出的 APCA 依據文字尺寸、字重與空間頻率建立了非線性輝度差值計算模型：
+
+$$
+L_c = \text\{SAPC\}(Y_\{\text\{text\}\}, Y_\{\text\{bg\}\})
+$$
+
+- $|L_c| \ge 60$：滿足 24px+ 大標題或粗體文字。
+- $|L_c| \ge 75$：滿足 16px 常規正文文本排版。
+- $|L_c| \ge 90$：滿足 14px 以下微小文字排版。
+
+```typescript
+// apca-contrast-evaluator.ts
+export class ApcaContrastEvaluator {
+    static calculateLc(textArgb: number, bgArgb: number): number {
+        const yTxt = this.getApcaLuminance(textArgb)
+        const yBg = this.getApcaLuminance(bgArgb)
+
+        const txtClamped = yTxt > 0.022 ? yTxt : yTxt + Math.pow(0.022 - yTxt, 1.414)
+        const bgClamped = yBg > 0.022 ? yBg : yBg + Math.pow(0.022 - yBg, 1.414)
+
+        if (bgClamped > txtClamped) {
+            const sapc = (Math.pow(bgClamped, 0.56) - Math.pow(txtClamped, 0.57)) * 1.14
+            return sapc < 0.1 ? 0 : (sapc - 0.027) * 100
+        } else {
+            const sapc = (Math.pow(bgClamped, 0.65) - Math.pow(txtClamped, 0.62)) * 1.14
+            return sapc > -0.1 ? 0 : (sapc + 0.027) * 100
+        }
+    }
+}
+```
+
+#### 2. 色覺障礙混淆線防禦
+
+對於紅綠色盲與藍黃色盲使用者，其視網膜缺少特定波長的錐狀細胞，依賴色相 Hue 傳達的語義信息（如紅色報錯、綠色成功）會徹底失效。
+
+`CvdDefenseMatrix` 在檢測到色彩落入混淆區間時，自動忽略色相差異，**強制拉開前景色與背景色的 Tone 差值 $\Delta\text\{Tone} \ge 40$**，確保在純灰階狀態下依然具備清晰的明度對比層級：
+
+```typescript
+// cvd-defense-matrix.ts
+export class CvdDefenseMatrix {
+    static ensureToneDistinction(
+        semanticColorArgb: number,
+        backgroundColorArgb: number,
+        minDeltaTone: number = 40.0
+    ): number {
+        const semHct = Hct.fromInt(semanticColorArgb)
+        const bgHct = Hct.fromInt(backgroundColorArgb)
+
+        if (Math.abs(semHct.tone - bgHct.tone) >= minDeltaTone) {
+            return semanticColorArgb
+        }
+
+        const adjustedTone = bgHct.tone >= 50.0
+            ? Math.max(0, bgHct.tone - minDeltaTone)
+            : Math.min(100, bgHct.tone + minDeltaTone)
+
+        return Hct.from(semHct.hue, semHct.chroma, adjustedTone).toInt()
+    }
+}
+```
+
+#### 3. 強制高對比度顏色模式
+
+當 Windows 高對比度模式或系統級 `forced-colors: active` 啟用時，瀏覽器會接管頁面色彩。樣式系統透過將 CSS 變數自動回退至 `Canvas`、`CanvasText`、`Highlight`、`ButtonBorder` 等系統原生關鍵字，並設定 `forced-color-adjust: none` 補充實體邊框，實現無縫的系統級無障礙相容：
+
+```css
+/* forced-colors-fallback.css */
+@media (forced-colors: active) {
+    :root {
+        --md-sys-color-primary: Highlight;
+        --md-sys-color-on-primary: HighlightText;
+        --md-sys-color-surface: Canvas;
+        --md-sys-color-on-surface: CanvasText;
+    }
+
+    button,
+    [role='button'],
+    .surface-card {
+        forced-color-adjust: none;
+        border: 1px solid ButtonBorder !important;
+    }
+}
+```

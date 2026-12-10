@@ -5,7 +5,7 @@
 @import "@sandlada/material-design-css/color/tw.css";
 @import "@sandlada/material-design-css/motion/tw.css";
 @import "@sandlada/material-design-css/shape/tw.css";
-@import "@sandlada/material-design-css/spacing/tw.css";
+@import "@sandlada/material-design-css/space/tw.css";
 @import "@sandlada/material-design-css/typography/tw.css";
 
 @layer base {
@@ -29,5 +29,4 @@
     --breakpoint-md: 720px;
     --breakpoint-lg: 840px;
     --breakpoint-xl: 1200px;
-
 }

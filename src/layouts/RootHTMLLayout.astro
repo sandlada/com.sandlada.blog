@@ -5,7 +5,7 @@ import '../styles/global.css';
 interface Props {
     lang: 'zh-Hans' | 'zh-Hant' | 'en-US' | 'en-GB' | 'zh-TW' | 'zh-CN' | ({} & string);
     language?: 'simplified-chinese' | 'traditional-chinese' | 'english';
-    font?: 'sans' | 'serif' | ({}&string);
+    font?: 'sans' | 'serif' | ({} & string);
     autoGenerateTheme?: boolean;
 }
 
@@ -20,7 +20,7 @@ const { font = 'sans', lang = 'zh-Hant', language = 'traditional-chinese', autoG
                 background: var(--md-sys-color-surface, #fff);
             }
             :root[dark] {
-                background: var(--md-sys-color-surface, #000);;
+                background: var(--md-sys-color-surface, #000);
             }
 
             :root:not([dark]) {
@@ -35,22 +35,77 @@ const { font = 'sans', lang = 'zh-Hant', language = 'traditional-chinese', autoG
         <script is:inline type="importmap">
             {
                 "imports": {
-                    "@sandlada/document-context": "/vendor/document-context.js",
+                    "@sandlada/document-context": "https://esm.sh/@sandlada/document-context@0.0.1-20260822.a",
                     "@material/material-color-utilities": "/vendor/material-color-utilities.js"
                 }
             }
         </script>
 
-        <!-- Inject themeConfig object into document element. -->
-        <script type="module" is:inline>
-            import { enhanceDocument } from '@sandlada/document-context';
-            enhanceDocument();
-        </script>
+        <script is:inline type="module">
+            import { createContext, mount, pipe, select, update, withBridge, withHook } from '@sandlada/document-context';
 
-        <!-- ThemeConfig will be initialized in local-storage if it not exists. -->
-        <script type="module" is:inline>
-            import { ContextSymbol } from '@sandlada/document-context';
-            document[ContextSymbol].loadThemeConfig('theme-config')
+            const themeBlueprint = pipe(
+                createContext({
+                    contrastLevel: 0,
+                    errorPaletteArgb: 4293329021,
+                    isDark: false,
+                    isErrorPaletteEnabled: true,
+                    isNeutralPaletteEnabled: true,
+                    isNeutralVariantPaletteEnabled: true,
+                    isPrimaryPaletteEnabled: true,
+                    isSecondaryPaletteEnabled: true,
+                    isTertiaryPaletteEnabled: true,
+                    neutralPaletteArgb: 4284448117,
+                    neutralVariantPaletteArgb: 4285364854,
+                    primaryPaletteArgb: 4283007595,
+                    secondaryPaletteArgb: 4287133460,
+                    sourceColorArgb: 4283073101,
+                    specVersion: '2025',
+                    tertiaryPaletteArgb: 4289815094,
+                    variant: 2,
+                }),
+                withBridge({
+                    properties: {
+                        isDark: {
+                            target: 'dark',
+                            transform: (isDark) => (isDark ? '' : null),
+                            parse: (isDark) => isDark !== null,
+                        },
+                    },
+                }),
+                withHook('mount', (session) => {
+                    const el = session.target;
+
+                    const observer = new MutationObserver((mutations) => {
+                        for (const mutation of mutations) {
+                            if (mutation.type === 'attributes' && mutation.attributeName === 'dark') {
+                                const domIsDark = el.hasAttribute('dark');
+                                const currentIsDark = select((s) => s.isDark)(session);
+
+                                // 防重關鍵：只有當 DOM 與內部 State 不一致時（例如 DevTools 手動修改），才觸發 update
+                                if (domIsDark !== currentIsDark) {
+                                    update({ isDark: domIsDark })(session);
+                                }
+                            }
+                        }
+                    });
+
+                    // 開始監聽當前元素的屬性變更
+                    observer.observe(el, {
+                        attributes: true,
+                        attributeFilter: ['dark'],
+                    });
+
+                    return () => observer.disconnect();
+                }),
+                // withStorage({
+                //     adapter: 'localStorage',
+                //     key: 'app-theme',
+                //     hydrationStrategy: 'storageFirst',
+                // }),
+            );
+
+            window.__themeSession = mount(themeBlueprint)(document.documentElement);
         </script>
 
         <!-- Font changer. -->
@@ -86,8 +141,8 @@ const { font = 'sans', lang = 'zh-Hant', language = 'traditional-chinese', autoG
 
         <!-- Material Theme Generator autoGenerateTheme is true. -->
         <script type="module" is:inline>
-            import { DynamicScheme, Hct, hexFromArgb, TonalPalette } from '@material/material-color-utilities';
-            import { ContextSymbol } from '@sandlada/document-context';
+            import { DynamicScheme, Hct, hexFromArgb } from '@material/material-color-utilities';
+            import { select } from '@sandlada/document-context';
 
             function toKebabCase(str) {
                 if (!str) return '';
@@ -216,7 +271,7 @@ const { font = 'sans', lang = 'zh-Hant', language = 'traditional-chinese', autoG
                     timer = null;
                 }
                 timer = setTimeout(() => {
-                    const config = document[ContextSymbol].getThemeConfig();
+                    const config = select((s) => s)(window.__themeSession);
 
                     const theme = MaterialColorService.createTheme({
                         sourceColor: Hct.fromInt(config.sourceColorArgb),
@@ -256,7 +311,6 @@ const { font = 'sans', lang = 'zh-Hant', language = 'traditional-chinese', autoG
 
                     console.log('Theme updated.', config.sourceColorArgb);
 
-
                     if (timer !== null) {
                         clearTimeout(timer);
                         timer = null;
@@ -273,15 +327,11 @@ const { font = 'sans', lang = 'zh-Hant', language = 'traditional-chinese', autoG
         </script>
 
         <!-- Init material theme while.  -->
-        {
-            autoGenerateTheme && (
-                <script type="module" is:inline>
-                    document.dispatchEvent(new Event('theme:generate'));
-                </script>
-            )
-        }
+        {autoGenerateTheme && <script type="module" is:inline>
+            document.dispatchEvent(new Event('theme:generate'));
+        </script>}
 
-        <HtmlFontController language={language}></HtmlFontController>
+        <HtmlFontController language={language} />
 
         <meta lang={lang} />
         <meta name="language" content={lang} />
@@ -299,16 +349,18 @@ const { font = 'sans', lang = 'zh-Hant', language = 'traditional-chinese', autoG
 
 <!-- Import MDC Components globally. -->
 <script>
-    import '@sandlada/mdc/build/components/elevation/elevation.js';
-    import '@sandlada/mdc/build/components/focus-ring/focus-ring.js';
-    import '@sandlada/mdc/build/components/icon-button/icon-button.js';
-    import '@sandlada/mdc/build/components/icon/icon.js';
-    import '@sandlada/mdc/build/components/ripple/ripple.js';
-    import '@sandlada/mdc/build/components/dialog/basic-dialog.js';
-    import '@sandlada/mdc/build/components/button/button.js';
-
-    import '@material/web/slider/slider.js';
-    import '@material/web/select/select-option.js';
-    import '@material/web/select/outlined-select.js';
-    import '@material/web/slider/slider.js';
+    import '@sandlada/mdc/components/button';
+    import '@sandlada/mdc/components/dialog';
+    import '@sandlada/mdc/components/elevation';
+    import '@sandlada/mdc/components/focus-ring';
+    import '@sandlada/mdc/components/icon';
+    import '@sandlada/mdc/components/icon-button';
+    import '@sandlada/mdc/components/navigation-bar';
+    import '@sandlada/mdc/components/navigation-rail';
+    import '@sandlada/mdc/components/navigation-tab';
+    import '@sandlada/mdc/components/on-this-page';
+    import '@sandlada/mdc/components/radio-button';
+    import '@sandlada/mdc/components/ripple';
+    import '@sandlada/mdc/components/select';
+    import '@sandlada/mdc/components/slider';
 </script>

@@ -1,0 +1,349 @@
+---
+id: "native-web-components-lifecycle-deep-dive"
+category: ["programming"]
+related: []
+references: []
+order: 1
+
+meta:
+    title: "淺入淺出原生 Custom Elements 生命週期"
+    description: "深入剖析 WHATWG Custom Elements 規範下的原生 Web Components 生命週期機制。解析 constructor 規範禁區、connectedCallback 流式解析時序、observedAttributes 類型收窄與屬性反射死循環，並提供零內存洩漏的 TypeScript 最佳實踐。"
+    author: "kai-orion"
+    keywords: [
+        "TypeScript",
+        "Web Components",
+        "Custom Elements",
+        "connectedCallback",
+        "observedAttributes"
+    ]
+    publishedAt: 2026-8-17
+    createdAt: 2026-8-17
+    updatedAt: 2026-8-17
+    language: "zh_Hant"
+
+hasOverview: true
+overview: "本文全景拆解原生 Custom Elements v1 的底層執行時序與規範約束，涵蓋構造函數禁區、DOM 解析器時序陷阱、對稱資源清理及表單關聯生命週期，並結合 TypeScript 泛型提供生產級代碼模板。"
+
+status:
+    isDraft: false
+    isVisible: true
+    isFeatured: true
+
+hasCover: true
+cover:
+    image: "native-web-components-lifecycle-deep-dive.cover.png"
+    alt: "淺入淺出原生 Custom Elements 生命週期"
+---
+# 淺入淺出原生 Custom Elements 生命週期
+
+當現代前端開發者習慣了 React 的 useEffect、Vue 的 onMounted 或是各類框架高度抽象的虛擬 DOM 生命週期後，轉向原生 Web Components（Custom Elements）往往會面臨嚴重的認知衝擊。許多工程師習慣性地將 constructor 當作組件的初始化鉤子，將 connectedCallback 視為「DOM 已完全就緒」的保證；然而隨之而來的，卻是生產環境中頻繁拋出的 DOMException: Failed to construct 'CustomElement'、流式解析下的子節點丟失，以及節點移動時引發的內存洩漏。
+
+本文將拋開所有上層框架封裝，從 HTML Parser 的解析時序出發，逐一剖析 constructor、connectedCallback、disconnectedCallback、attributeChangedCallback 及 adoptedCallback 的底層執行機制與規範禁區
+
+## 生命周期列表
+
+|               生命周期方法 |                                                        觸發時機 |
+| -------------------------: | --------------------------------------------------------------: |
+|              constructor() |                                                      元素實例化 |
+|        connectedCallback() |                               元素節點被插入到 DOM 樹時同步觸發 |
+|     disconnectedCallback() |                               元素節點從 DOM 樹中移除時同步觸發 |
+| attributeChangedCallback() | observedAttributes 中的 Attributes 被添加、修改或移除時同步觸發 |
+|          adoptedCallback() |     元素通過 document.adopNode() 被移動至另一個 Document 時觸發 |
+
+其中 attributeChangedCallback 依賴關鍵靜態字段 observedAttributes ，靜態 Getter，向瀏覽器註冊該元素需要監聽變更的 HTML Attribute 白名單。非白名單內的特性變更不會觸發 attributeChangedCallback。
+
+當自定義元素聲明 static formAssociated = true 時可用於自定義表單控制元件。
+
+|               生命週期方法 |                                                                    觸發時機 |
+| -------------------------: | --------------------------------------------------------------------------: |
+|   formAssociatedCallback() |                  元素所屬的關聯 form 元素發生變化（關聯建立或斷開）時觸發。 |
+|     formDisabledCallback() | 元素自身的 disabled 狀態，或其所屬 fieldset disabled 的禁用狀態變更時觸發。 |
+|        formResetCallback() |            元素所屬的表單被重置（form.reset()）時觸發，用於重置內部表單值。 |
+| formStateRestoreCallback() |                      瀏覽器重新載入頁面恢復狀態、或執行表單自動補全時觸發。 |
+
+## 元素生命周期
+
+### constructor
+
+自定義元素的構造器。
+
+構造器觸發方式：
+
+- HTML 解析：在解析 HTML 時遇到自定義元素則開始解析。
+- DOM API 調用：JS 代碼執行創建元素。
+- 直接構造：通過構造對象的方式 (new) 來構造自定義元素。
+
+限制：
+
+- 必須首行調用 super()。
+- 靜止操作子節點，禁止操作自身 attributes，禁止訪問父節點。
+- 禁止調用 document.write 和 document.open。
+
+職責：
+
+- 初始化内部狀態。
+- attachShadow。
+- 創建靜態 Shadow DOM 結構。
+- 初始化 ElementInternals （常用於表單）。
+
+### observedAttributes & attributeChangedCallback
+
+向瀏覽器底層聲明一個字串白名單數組。只有在此數組中的屬性發生變更時，瀏覽器才會調用回調。
+
+觸發方式：
+
+- 當被監聽的 HTML 特性被設置（setAttribute）、修改或移除（removeAttribute）時同步觸發。
+- 在元素被實例化並插入 DOM 時，如果 HTML 標籤上已預寫了特性，該回調會先於 connectedCallback 執行。
+
+開發者通常希望保持 JS 屬性（如 el.disabled = true）與 HTML 特性（`<el disabled>`）同步。但如果缺乏數值相等性校驗，會導致致命遞歸：
+
+1. Setter 觸發 setAttribute()
+2. 瀏覽器同步調用 attributeChangedCallback()
+3. 回調內再次觸發 Setter
+4. 觸發 setAttribute()
+n. 棧溢出
+
+當省略了「新舊值相等性檢查」時，屬性 Setter 與特性回調將互相調用，瞬間導致調用棧溢出（RangeError: Maximum call stack size exceeded）。
+
+```
+export class InfiniteLoopElement extends HTMLElement {
+  static get observedAttributes() {
+    return ['count'];
+  }
+
+  // 1. JS 屬性 Setter：未檢查當前值，直接反射到 HTML 特性
+  get count(): number {
+    return Number(this.getAttribute('count')) || 0;
+  }
+
+  set count(value: number) {
+    // 致命錯誤：每次賦值都會調用 setAttribute
+    this.setAttribute('count', String(value));
+  }
+
+  // 2. 特性變更回調：未檢查新舊值，直接同步回 JS 屬性
+  attributeChangedCallback(name: string, oldValue: string | null, newValue: string | null): void {
+    if (name === 'count') {
+      // 致命錯誤：再次調用 this.count Setter
+      this.count = Number(newValue);
+    }
+  }
+}
+
+customElements.define('infinite-loop', InfiniteLoopElement);
+
+// 觸發崩潰：
+// const el = new InfiniteLoopElement();
+// el.count = 1;
+// 執行路徑：
+// el.count = 1 -> setAttribute('count', '1') -> attributeChangedCallback
+// -> el.count = 1 -> setAttribute('count', '1') -> [無限遞歸直至棧溢出]
+```
+
+阻斷死循環的標準做法是在 Setter 與 attributeChangedCallback 兩端都加上數值相等性守衛。
+
+```
+export class SafeReflectedElement extends HTMLElement {
+  static get observedAttributes() {
+    return ['count'];
+  }
+
+  get count(): number {
+    return Number(this.getAttribute('count')) || 0;
+  }
+
+  set count(value: number) {
+    // 守衛 1：如果數值無變化，立刻中斷，嚴禁調用 setAttribute
+    if (this.count === value) return;
+    this.setAttribute('count', String(value));
+  }
+
+  attributeChangedCallback(name: string, oldValue: string | null, newValue: string | null): void {
+    // 守衛 2：如果特性字串無變化，立刻中斷
+    if (oldValue === newValue) return;
+
+    if (name === 'count') {
+      const parsedValue = Number(newValue) || 0;
+      // 守衛 3：同步回 JS 屬性時二次確認
+      if (this.count !== parsedValue) {
+        this.count = parsedValue;
+      }
+    }
+  }
+}
+
+customElements.define('safe-reflected', SafeReflectedElement);
+```
+
+### connectedCallback
+
+connectedCallback，「副作用與外界連接」的起點，但它不是組件的「構造函數」。
+
+觸發方式：
+
+- HTML 解析器在解析文檔流時遍歷到該節點。
+- 調用 JS 代碼創建元素節點。
+- 將節點從一個父容器搬移到另一個父容器。
+
+限制：
+
+- 禁止同步獲取子節點。
+- 禁止禁止調用 attachShadow （attachShadow 必須且在 constructor 中調用一次）。
+- 未及時清理事件監聽。
+- 無 setAttribute 防護機制。
+
+職責：
+
+- 與外界建立通信的唯一合法起點。
+- 非同步副作用與數據加載。
+- 宿主上下文與父級環境感知。
+- 首次 DOM 結構裝配與主題渲染。
+- 冪等性狀態重建。
+
+許多開發者誤以為 connectedCallback 觸發時，元素已經「完整加載」。事實並非如此。當 HTML 解析器解析到開標籤 `<custom-element>` 時，就會立即同步執行 connectedCallback，此時其內部的子 HTML 標籤尚未被解析。若在 connectedCallback 中同步讀取 this.innerHTML 或查詢子元素，將得到空值。若必須依賴子節點，應延遲至微任務隊列或使用 MutationObserver。
+
+```
+<!-- 解析到這裡時，connectedCallback 立即執行 -->
+<custom-panel>
+  <!-- 此時以下子節點在 DOM 中尚不存在！ -->
+  <p>Content</p>
+</custom-panel>
+```
+
+當 DOM 節點在父容器間移動時（例如列表拖拽排序），瀏覽器會先執行 disconnectedCallback，然後再次執行 connectedCallback。如果直接在該回調中無條件註冊全局事件，會導致重複監聽與內存洩漏。
+
+```
+export class MyConnectedElement extends HTMLElement {
+  private disconnectController?: AbortController
+
+  connectedCallback(): void {
+    // 每次連接時建立全新的 AbortController
+    this.disconnectController = new AbortController()
+    const { signal } = this.disconnectController
+
+    // 綁定外部全局監聽器，並掛載信號量以供自動清理
+    window.addEventListener('resize', this.handleGlobalResize, { signal })
+    document.addEventListener('visibilitychange', this.handleVisibilityChange, { signal })
+
+    // 安全處理子節點的解析延遲
+    queueMicrotask(() => {
+      // 必須再次確認節點仍然處於連接狀態（防禦微任務執行前節點已被移除）
+      if (!this.isConnected) return
+      this.initChildrenDependentLogic()
+    })
+  }
+
+  private handleGlobalResize = (): void => { // 響應式邏輯 }
+  private handleVisibilityChange = (): void => { // 狀態恢復邏輯 }
+  private initChildrenDependentLogic(): void { // 此時子節點已安全就緒 }
+}
+```
+
+### disconnectedCallback
+
+*注： disconnectedCallback 不是「析構函數」*
+
+當元素從文檔 DOM 樹中被移除時同步觸發。
+
+觸發方式：
+
+- 調用 element.remove。
+- 調用 parentElement.removeChild。
+- 宿主容器的 innerHTML 被清空或覆寫。
+
+限制：
+
+- disconnectedCallback 的執行是完全同步的。
+- 無法訪問父級上下文（parentNode 為 null）。
+- 當 disconnectedCallback 執行時，該元素已經脫離了 DOM 樹（此時 this.isConnected === false，且 this.parentNode === null）。
+
+職責：
+
+- 斷開外源全局事件。
+- 銷毀瀏覽器觀察者。
+- 中斷進行中的非同步任務與網絡請求。
+- 清理計時器與動態幀循環。
+- 釋放重量級原生圖形與音訊上下文。
+
+### adoptedCallback
+
+當使用 document.adoptNode(element) 將自定義元素從其當前的 Document 搬移到另一個全新的 Document 時觸發。
+
+當元素的宿主 Document 發生改變時，其原型鏈綁定的 window、關聯的 CSS 樣式表解析上下文、以及依賴 this.ownerDocument 的全局單例服務都會失效或切換。必須在此鉤子中重新綁定上下文。
+
+```
+export class CrossDocumentElement extends HTMLElement {
+  adoptedCallback(): void {
+    const newDocument = this.ownerDocument
+    const newWindow = newDocument.defaultView
+
+    // 重新校驗環境依賴
+    if (newWindow) {
+      this.rebindEnvironmentContext(newWindow)
+    }
+  }
+
+  private rebindEnvironmentContext(currentWindow: Window): void { // 重新適配新窗口下的事件系統或主題服務 }
+}
+```
+
+## 表單生命周期
+
+當自定義元素聲明 static formAssociated = true 時，它可以像原生的 `<input>` 或 `<select>` 一樣深度集成到 HTML `<form>` 中。此時瀏覽器會解鎖四個專屬的表單生命週期：
+
+```ts
+export class CustomInput extends HTMLElement {
+  static formAssociated = true
+  private internals: ElementInternals
+
+  constructor() {
+    super()
+    // 獲取表單關聯控制器
+    this.internals = this.attachInternals()
+  }
+
+  // 1. 當所屬的 <form> 關聯建立或斷開時觸發
+  formAssociatedCallback(form: HTMLFormElement | null): void {
+    console.info(`Form associated changed:`, form)
+  }
+
+  // 2. 當所屬的 <fieldset disabled> 或自身 disabled 狀態變化時觸發
+  formDisabledCallback(disabled: boolean): void {
+    if (disabled) {
+      this.classList.add('is-disabled')
+    } else {
+      this.classList.remove('is-disabled')
+    }
+  }
+
+  // 3. 當外部調用 form.reset() 時觸發，用於重置內部值
+  formResetCallback(): void {
+    this.value = ''
+    this.internals.setFormValue('')
+  }
+
+  // 4. 當瀏覽器執行「前進/後退」狀態恢復，或執行表單自動補全時觸發
+  formStateRestoreCallback(
+    state: unknown,
+    mode: 'restore' | 'autocomplete'
+  ): void {
+    if (typeof state === 'string') {
+      this.value = state
+      this.internals.setFormValue(state)
+    }
+  }
+
+  get value(): string { return this.getAttribute('value') ?? '' }
+
+  set value(val: string) {
+    this.setAttribute('value', val)
+    this.internals.setFormValue(val)
+  }
+}
+
+customElements.define('custom-input', CustomInput)
+```
+
+## 生命周期流程圖
+
+![](./webc-life-cycle.png)

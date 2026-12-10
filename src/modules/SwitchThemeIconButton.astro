@@ -1,43 +1,46 @@
 ---
-import DS from '@material-design-icons/svg/round/dark_mode.svg?raw'
-import LS from '@material-design-icons/svg/round/light_mode.svg?raw'
+import DS from '@material-design-icons/svg/round/dark_mode.svg?raw';
+import LS from '@material-design-icons/svg/round/light_mode.svg?raw';
 ---
 
 <mdc-icon-button id="switch-theme-icon-button" aria-label="A button to switch between dark and light themes.">
-    <mdc-icon hidden class="light" set:html={DS}></mdc-icon>
-    <mdc-icon hidden class="dark" set:html={LS}></mdc-icon>
+    <mdc-icon hidden class="light" set:html={DS} />
+    <mdc-icon hidden class="dark" set:html={LS} />
 </mdc-icon-button>
 
 <script type="module" is:inline>
-    import { ContextSymbol } from '@sandlada/document-context'
+    import { select, subscribe, update } from '@sandlada/document-context';
 
     document.addEventListener('DOMContentLoaded', () => {
+        const button = document.querySelector(`#switch-theme-icon-button`);
+        const l = button?.querySelector(`.light`);
+        const d = button?.querySelector(`.dark`);
 
-        const button = document.querySelector(`#switch-theme-icon-button`)
-        const l = button?.querySelector(`.light`)
-        const d = button?.querySelector(`.dark`)
-
-        if(!button || !l || !d) {
-            return
+        if (!button || !l || !d) {
+            return;
         }
 
         const updateButtonUI = (isDark) => {
-            if(isDark) {
-                l.setAttribute('hidden', '')
-                d.removeAttribute('hidden')
+            if (isDark) {
+                l.setAttribute('hidden', '');
+                d.removeAttribute('hidden');
             } else {
-                l.removeAttribute('hidden')
-                d.setAttribute('hidden', '')
+                l.removeAttribute('hidden');
+                d.setAttribute('hidden', '');
             }
-        }
+        };
 
         button.addEventListener('click', () => {
-            document[ContextSymbol].updateThemeConfig({ isDark: !document[ContextSymbol].getThemeConfig().isDark })
-            document[ContextSymbol].saveThemeConfig()
-            updateButtonUI(document[ContextSymbol].getThemeConfig().isDark)
-        })
+            update((p) => ({
+                isDark: !p.isDark,
+            }))(window.__themeSession);
+        });
+
+        subscribe((theme) => {
+            updateButtonUI(theme.isDark);
+        })(window.__themeSession);
 
         // Init
-        updateButtonUI(document[ContextSymbol].getThemeConfig().isDark)
-    })
+        updateButtonUI(select((s) => s.isDark)(window.__themeSession));
+    });
 </script>

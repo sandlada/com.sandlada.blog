@@ -1,51 +1,38 @@
 ---
-import { NavigationLinkRecord } from "./navigation-link"
+import { NavigationLinkRecord } from './navigation-link';
 
-const links = Object.values(NavigationLinkRecord)
+const links = Object.values(NavigationLinkRecord);
 ---
 
-<mdc-navigation-rail quick>
-    <span aria-hidden="true" slot="menu-active-icon"></span>
-    <span aria-hidden="true" slot="menu-inactive-icon"></span>
-    {
-        links.map(({ label, activeIcon, inactiveIcon, href }) => (
-            <a class="tab-wrapper" href={href} tabindex="-1">
-                <mdc-navigation-rail-tab name="navigation-rail-group">
-                    {label}
-                    <mdc-icon slot="active-icon" set:html={activeIcon}></mdc-icon>
-                    <mdc-icon slot="inactive-icon" set:html={inactiveIcon}></mdc-icon>
-                </mdc-navigation-rail-tab>
-            </a>
-        ))
-    }
+<mdc-navigation-rail navigation-scope="app-nav" class="rail">
+    {links.map(({ label, activeIcon, inactiveIcon, href }) => (
+        <mdc-navigation-tab navigation-scope="app-nav" name="navigation-rail-group" value={href} href={href} label={label}>
+            <mdc-icon slot="active-icon" set:html={activeIcon} />
+            <mdc-icon slot="inactive-icon" set:html={inactiveIcon} />
+        </mdc-navigation-tab>
+    ))}
 </mdc-navigation-rail>
-
-<script>
-import "@sandlada/mdc/build/components/navigation-item/navigation-rail-tab.js";
-import "@sandlada/mdc/build/components/navigation-rail/navigation-rail.js";
-</script>
 
 <script is:inline>
     document.addEventListener('DOMContentLoaded', async () => {
-        const pathname = location.pathname
-        /** @type {NodeListOf<HTMLAnchorElement>} */
-        const tabs = document.querySelectorAll(`mdc-navigation-rail a.tab-wrapper`)
-        await new Promise(r => setTimeout(r, 700))
+        await customElements.whenDefined('mdc-navigation-tab');
+        const pathname = location.pathname;
+        /** @type {NodeListOf<HTMLElement>} */
+        const tabs = document.querySelectorAll(`mdc-navigation-rail mdc-navigation-tab[name="navigation-rail-group"]`);
 
-        tabs.forEach(anchor => {
-            if(anchor.getAttribute('href') === pathname) {
-                anchor.querySelector(`mdc-navigation-rail-tab[name="navigation-rail-group"]`)?.setAttribute('checked', '')
+        tabs.forEach((tab) => {
+            if (tab.getAttribute('href') === pathname) {
+                tab.setAttribute('checked', '');
             }
-        })
-    })
+        });
+    });
 </script>
 
 <style>
-    mdc-navigation-rail {
+    .rail {
         height: 100%;
-    }
-    a.tab-wrapper {
-        border: none;
-        outline: none;
+        width: 100%;
+
+        --mdc-navigation-rail-collapsed-container-color: var(--md-sys-color-surface-container);
     }
 </style>

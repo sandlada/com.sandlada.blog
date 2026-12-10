@@ -3,8 +3,8 @@ import type { CollectionEntry } from 'astro:content';
 
 interface Props {
     references: Array<{
-        id?: string;
-        url?: string;
+        id?: string | undefined;
+        url?: string | undefined;
         article: CollectionEntry<'articles'> | null;
     }>;
 }

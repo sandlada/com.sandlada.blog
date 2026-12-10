@@ -1,0 +1,739 @@
+---
+id: "DfUTlc6shDaMLendHQcMu"
+category: ["programming", "redux"]
+order: 1
+
+meta:
+    title: "Redux Toolkit 的狀態本質、領域實戰與深水區細節"
+    description: "脫離 React 視角，以 Redux Toolkit 為主線，由淺入深解析切片、範式化、非同步實戰與底層深水區機制。"
+    author: "kai-orion"
+    keywords: ["Redux", "Redux Toolkit", "createSlice", "createAsyncThunk", "createEntityAdapter", "createSelector", "Immer", "JavaScript", "Architecture", "面試"]
+    createdAt: 2026-09-02
+    publishedAt: 2026-09-02
+    updatedAt: 2026-10-21
+    language: "zh-TW"
+
+hasOverview: true
+overview: "本文脫離 React 綁定，以 Redux Toolkit 為主線，從 configureStore 最小閉環切入，經 createSlice、createEntityAdapter、createSelector 與 createAsyncThunk 推導核心模式，再以表單引擎、歷史快照、持久化與樂觀更新實戰落地，最後深入 Middleware、監聽、動態注入與跨執行緒同步等深水區機制。全篇代碼以 Deno 直跑驗證，21 個 companion 檔案共 77 條斷言全數通過，各節附終端驗證摘錄。章末追問統一收攏於 §11，八條追問皆綁定正文驗證證據。"
+
+status:
+    isDraft: true
+    isVisible: false
+    isFeatured: false
+
+hasCover: false
+cover:
+    image: null
+    alt: null
+
+related: []
+references:
+    - url: "https://redux.js.org/"
+    - url: "https://redux-toolkit.js.org/"
+    - url: "https://redux-toolkit.js.org/introduction/why-rtk-is-redux-today"
+    - url: "https://redux-toolkit.js.org/api/createSlice"
+    - url: "https://redux-toolkit.js.org/api/createSelector"
+    - url: "https://redux-toolkit.js.org/api/createAsyncThunk"
+    - url: "https://redux-toolkit.js.org/api/createEntityAdapter"
+    - url: "https://redux-toolkit.js.org/api/createListenerMiddleware"
+    - url: "https://redux-toolkit.js.org/api/combineSlices"
+    - url: "https://redux-toolkit.js.org/api/getDefaultMiddleware"
+    - url: "https://redux-toolkit.js.org/usage/usage-guide#working-with-non-serializable-data"
+    - url: "https://immerjs.github.io/immer/produce/"
+---
+
+## 0. 本文定位與驗證基建
+
+### 0.1 三條閱讀路徑
+
+| 路徑 | 對象 | 順序 |
+| :-- | :-- | :-- |
+| 入門 | 知道 Redux 名詞，未寫過 Store | §1 → §2 → §3.1 → §10.2 |
+| 實戰 | 已經會用 Store，要處理真實領域 | §3 → §4 → §5 → §6 → §7 → §8 |
+| 深水區 | 要做效能、動態載入或跨執行緒 | §9 → §10 → §11 |
+
+### 0.2 companion 執行方式與權限
+
+* 全篇 companion 代碼以 Deno 直跑，Toolkit 走 `esm.sh` 鎖版 CDN，無需安裝；各檔另依賴同目錄 `assert.js`。
+* 基座命令：`deno run --allow-net <file>`，其中 `--allow-net` 供 `esm.sh` 首載；`thunk.js`、`race.js`、`optimistic.js` 另以 `fetch` 打 `jsonplaceholder` 公網 API。
+* 額外權限：`persist.js` 另需 `--allow-read --allow-write`（暫存檔往返），`bridge.js` 另需 `--allow-read`（`Worker` 檔案 URL）。
+* 例外兩檔：`middleware.js` 用 `?dev` 開發包，因為 `serializableCheck` 報警在生產包編譯時剔除；`reentrant.js` 同時載入生產包與 `?dev` 兩份，對照同一違例在兩種建置下的不同訊息。
+* 斷言只鎖形狀與狀態機，不鎖業務字串；毫秒數與位元組數為單機參考值，不入斷言。
+* 全套 21 檔於 2026-10-21 實跑，退出碼全 0，合計 77 條 `ok` 斷言，見 §0.3 索引。
+
+### 0.3 companion 索引與狀態
+
+| 檔案 | 章節 | 額外權限 | 斷言數 | 狀態 |
+| :-- | :-- | :-- | :-: | :-- |
+| `counter-bad.js` | §2.1 | — | 1 | 已驗證 |
+| `store.js` | §2.2 §2.3 | — | 3 | 已驗證 |
+| `slice.js` | §3.1 §3.2 §3.3 §3.4 | — | 3 | 已驗證 |
+| `nested-bad.js` | §4.1 | — | 3 | 已驗證 |
+| `adapter.js` | §4.2 §4.3 | — | 4 | 已驗證 |
+| `selector.js` | §5.1 §5.2 | — | 4 | 已驗證 |
+| `thunk.js` | §6.1 | — | 2 | 已驗證 |
+| `race.js` | §6.2 §6.3 | — | 3 | 已驗證 |
+| `condition.js` | §6.4 | — | 6 | 已驗證 |
+| `form.js` | §7.1 §7.2 | 讀寫 | 5 | 已驗證 |
+| `history.js` | §8.1 §8.2 | 讀寫 | 6 | 已驗證 |
+| `persist.js` | §8.3 | 讀寫 | 3 | 已驗證 |
+| `hydrate.js` | §8.4 | 讀寫 | 5 | 已驗證 |
+| `optimistic.js` | §6.2 §8.5 | — | 3 | 已驗證 |
+| `middleware.js` | §9.1 §9.2 | 讀寫 | 3 | 已驗證 |
+| `listener.js` | §9.3 | 讀寫 | 3 | 已驗證 |
+| `listener-take.js` | §9.4 | — | 3 | 已驗證 |
+| `sharing.js` | §9.5 | 讀寫 | 3 | 已驗證 |
+| `dynamic.js` | §9.6 | 讀寫 | 5 | 已驗證 |
+| `bridge.js` + `bridge-worker.js` | §9.7 | 讀 | 2 | 已驗證 |
+| `reentrant.js` | §9.8 | 雙建置 | 7 | 已驗證 |
+| `matcher.js` | §3.5 | — | — | 選填 |
+| **合計** | 21 檔 | | **77** | 全數通過 |
+
+### 0.4 撰寫自檢規則
+
+* 每節四段式：因（為何需要）、行（做什麼）、果（得到什麼）、驗（怎麼證）。
+* 每條結論必綁前文章節編號或 companion 檔案，不留無來源斷言。
+* §11 每條追問須含正文沒有過的新結論或反例，復用正文 companion，不新增檔案。
+* 術語不中英雙標，不覆述官方文件已有的操作步驟。
+* 數字只進終端摘錄塊，不進斷言；重跑後數字變動不視為斷言失敗。
+
+---
+
+## 1. 心智模型：Redux 的狀態本質
+
+### 1.1 一句話定位
+
+Redux 是集中式狀態容器，價值在於建立可追溯的變更因果圖譜。單一數據源收斂讀取入口，唯讀快照鎖定每次讀取結果，純歸約鎖定每次改寫路徑。三者同時成立，狀態變化才可重放、可測試、可回溯。Toolkit 是官方推薦寫法，不改變上述語意，只消解手寫樣板。
+
+### 1.2 三條約束
+
+| 約束 | 落地機制 | 違例後果 | 驗證 |
+| :-- | :-- | :-- | :-- |
+| 寫入口唯一 | 改寫只能經過 dispatch | 過期讀取改寫，不變量失守 | §2.1 §2.3 |
+| 讀取唯讀快照 | getState 回傳不可變快照 | 舊快照被污染，引用比對失效 | §2.3 §3.4 |
+| 歸約保持純 | Reducer 不觸外部、不排副作用 | 日誌不可重放，測試須靠 mock | §3.4 §6.5 |
+
+三條約束皆可觀測，不靠口號：違例各有斷言會翻紅。
+
+### 1.3 五件套分工
+
+| 件 | 職責 | 不負責 |
+| :-- | :-- | :-- |
+| `configureStore` | 建容器，裝配 Reducer 與 Middleware | 業務狀態形狀 |
+| `createSlice` | 以 slice 名產出 Action 與 Reducer | 跨 slice 協調 |
+| `createEntityAdapter` | 集合範式化，以 id 索引 | 集合之間的關聯查詢 |
+| `createSelector` | 派生計算與記憶化 | 副作用與 I/O |
+| `createAsyncThunk` | 副作用安放，三態回填 | 同步狀態分支 |
+
+五件套各管一段鏈路。`configureStore` 建容器，裝配 Reducer 與 Middleware。`createSlice` 以 slice 名產出 Action 與 Reducer，分支天然正交。`createEntityAdapter` 接管集合範式化，以 id 索引替代巢狀。`createSelector` 承擔派生計算，原料變才重算。`createAsyncThunk` 安放副作用，以三態回填 Slice。
+
+```js
+// store.js
+const store = configureStore({
+    reducer: counterSlice.reducer
+})
+store.dispatch(counterSlice.actions.incremented())
+store.getState()
+```
+
+### 1.4 三入口
+
+dispatch 是唯一寫入口，getState 讀快照，subscribe 收變更通知。後文所有實戰皆為此鏈加長，不另起鏈。
+
+### 1.5 面試 30 秒自述模板
+
+Redux 以單一 Store 收斂狀態，以 dispatch 為唯一寫入口，以純 Reducer 保證可重放。Slice 按領域拆分，Adapter 範式化集合，Selector 承擔派生不入庫，Thunk 以三態處理非同步。實戰以 extraReducers 解耦副作用與歸約，深水區以 Middleware、Listener、動態注入處理橫切與代碼分割，跨執行緒以序列化邊界約束載荷。每句皆有後文驗證綁定，不背口號。
+
+---
+
+## 2. 最小閉環：為何需要容器
+
+### 2.1 分散變數計數器壞味道復現
+
+* 因：分散變數允許基於過期讀取的插隊改寫。
+* 行：`counter-bad.js` 模擬轉帳中途被插隊。
+* 果：總額憑空消失，100 變 20。
+* 驗：`deno run --allow-net counter-bad.js`。
+
+```text
+accountA: -80
+accountB: 100
+total: 20
+ok - stale read loses money, total is not 100
+```
+
+### 2.2 configureStore 十行跑通計數器
+
+* 因：2.1 證明裸變數守不住不變量。
+* 行：`store.js` 以 `configureStore` 配單一切片跑通 `getState`、`dispatch`、`subscribe`。
+* 果：兩次分發後狀態為 2，訂閱日誌為 `[1, 2]`。
+* 驗：`deno run --allow-net store.js`。
+
+```text
+before: {"value":0}
+after: {"value":2}
+seen: [1,2]
+ok - snapshot frozen across dispatch
+ok - new reference after dispatch
+ok - subscriber log equals dispatch sequence
+```
+
+### 2.3 唯讀快照與 dispatch 唯一入口驗證
+
+* 因：快照若可被外部直接改寫，2.2 的日誌等價性即失效。
+* 行：比對分發前後 `getState` 引用。
+* 果：舊快照凍結在 0，新快照為 2，兩者不是同一物件。
+* 驗：同上 `store.js` 前兩行斷言。
+
+本章追問見 §11.1。
+
+---
+
+## 3. 切片：Action 與 Reducer 合一
+
+### 3.1 createSlice 生成 Action 與 Reducer 實作
+
+* 因：手寫 type 常量與 switch 是樣板重災區。
+* 行：`slice.js` 以 `createSlice` 定義 `todos` 與 `filter` 兩切片。
+* 果：`actions.added` 自動帶出 `todos/added` 類型字串。
+* 驗：`deno run --allow-net slice.js`。
+
+```text
+action type: "todos/added"
+ok - slices own orthogonal branches
+```
+
+### 3.2 外觀改寫實質換引用證明
+
+* 因：`push` 看似突變，若真是突變，2.3 的快照語意即崩潰。
+* 行：快照分發前後兩代狀態引用。
+* 果：`prev.todos.items !== next.todos.items`，外觀改寫實質換引用。
+* 驗：同上 `slice.js`。
+* 獨家：同一張表對照手寫展開版，行為等價而程式碼量差四層縮排。
+
+### 3.3 多切片組合與職責正交劃分
+
+* 因：單一巨型 reducer 必然耦合無關分支。
+* 行：`todos` 改動後檢查 `filter` 分支引用。
+* 果：`prev.filter === next.filter`，無關分支紋絲不動。
+* 驗：`ok - untouched slice keeps reference`。
+
+### 3.4 Immer 草稿語意：外觀改寫的合法邊界
+
+* 因：3.2 只證明引用換了，未解釋為何 `state.items.push` 沒有污染舊快照。
+* 行：`slice.js` 同一組斷言合讀，`prev.todos.items !== next.todos.items` 與 `prev.filter === next.filter` 同時成立。
+* 果：Reducer 內的 `state` 是 Immer 草稿，不是 Store 內的快照。提交時只沿改動路徑換引用，未觸分支沿用舊引用；出了草稿域，唯讀語意恢復。
+* 驗：`ok - push look mutates but swaps reference` 與 `ok - untouched slice keeps reference` 同時為真。
+
+```js
+// slice.js
+added(state, action) {
+    state.items.push(action.payload)
+}
+```
+
+* 反例：繞過 Toolkit 手寫 `prev.todos.items.push`，舊快照當場污染，2.3 斷言即翻紅。外觀改寫只在草稿域內合法。
+* 延伸追問見 §11.2。
+
+### 3.5 extraReducers：把外部事件收進歸約層
+
+* 因：Slice 的 `reducers` 只認自家 action。跨域動作若靠散落的 if 判斷承接，歸約層即失守單一寫入口。
+* 行：以 builder API 接 `addCase` 與 `addMatcher`；`thunk.js`、`race.js`、`optimistic.js` 三檔皆以 `extraReducers` 接 Thunk 三態。
+* 果：Slice 對外只暴露自家 action 與 thunk 三態，業務分支集中在 builder 鏈，歸約仍是純函式。
+* 驗：三檔既有斷言，如 `ok - timeline is pending,idle`、`ok - failure path rolled back`。
+* 待補：`addMatcher` 前綴匹配的獨立示範可另立 `matcher.js`，與 §8.1 的高階 Slice 共用同一機制。
+
+本章追問見 §11.2。
+
+---
+
+## 4. 範式化：Adapter 終結巢狀更新
+
+### 4.1 三層巢狀展開地獄對照
+
+* 因：深層物件改一個葉節點要穿四層展開。
+* 行：`nested-bad.js` 逐層比對引用。
+* 果：改 `title` 一個欄位，四層祖先全換引用。
+* 驗：`deno run --allow-net nested-bad.js`，`ok - every ancestor replaced`。
+
+### 4.2 createEntityAdapter 定義 ID 與排序實作
+
+* 因：4.1 證明巢狀不可維護。
+* 行：`adapter.js` 以 `selectId` 配 `sortComparer`，亂序灌入三本書。
+* 果：`selectAll` 按標題有序輸出。
+* 驗：`deno run --allow-net adapter.js`。
+
+```text
+ordered ids: ["b1","b3","b2"]
+ok - sorted by title
+ok - selectById hits
+```
+
+### 4.3 selectAll 與 selectById 引用穩定驗證
+
+* 因：扁平化若換掉所有實體引用，範式化即失去意義。
+* 行：`updateOne` 改一本書，比對 3 個實體引用。
+* 果：被改的換引用，未碰的兩本引用不變。
+* 驗：`ok - touched entity swapped` / `ok - untouched entities stable`。
+
+本章追問見 §11.3。
+
+---
+
+## 5. 派生：不存可算物
+
+### 5.1 createSelector 按作者過濾待辦實作
+
+* 因：派生值一旦存進 Store，改原料忘改派生即不一致。
+* 行：`selector.js` 以 `createSelector` 按作者過濾。
+* 果：Store 只存 `items` 原料，過濾走 selector。
+* 驗：`deno run --allow-net selector.js`。
+
+### 5.2 同輸入同引用重算時機證明
+
+* 因：記憶化若無可觀測計數，即是口號。
+* 行：同參調兩次再換參調一次，讀 `recomputations()`。
+* 果：計數為 1 再漲到 2，同輸入同引用。
+* 驗：`ok - same input returns same reference` / `ok - recomputed once` / `ok - new input recomputes`。
+* 獨家：文末附雙寫反例斷言，`ok - stored derivation goes stale`。
+
+### 5.3 單向數據流圖譜定稿
+
+* 全文唯一數據流圖：`dispatch` 到 `store` 到 `state` 到 `selector`。
+* 後續章節只引用，不再重複定義。
+
+### 5.4 追問落點
+
+派生值不入庫與重算邊界，統一收攏於 §11.4。
+
+---
+
+## 6. 非同步：Thunk 三態與競態消除
+
+### 6.1 createAsyncThunk 真請求三態實作
+
+* 因：Reducer 必須永遠同步，副作用要有安放之處。
+* 行：`thunk.js` 真 GET `jsonplaceholder` 文章，訂閱記錄 `status` 時間線。
+* 果：時間線為 `pending` 到 `idle`，文章 `id` 為 1。
+* 驗：`deno run --allow-net thunk.js`。
+
+```text
+timeline: ["pending","idle"]
+fetched id: 1
+ok - timeline is pending,idle
+ok - real post arrived
+```
+
+### 6.2 五種結束路徑對照
+
+* 因：`fulfilled` 與 `rejected` 只說明成敗，不說明失敗原因怎麼帶回來。`payload` 與 `error` 的差異是實戰最常踩坑處。
+* 行：既有三檔合讀。`thunk.js` 走拋錯路徑，`optimistic.js` 走 `rejectWithValue`，`race.js` 走外部中止。
+* 果：五條路徑對照如下。
+
+| 路徑 | 觸發 | `action.payload` | `action.error` | meta 標記 |
+| :-- | :-- | :-- | :-- | :-- |
+| 成功 | payload creator 回傳值 | 結果 | undefined | — |
+| 拋錯 | `throw` 或 fetch 失敗 | undefined | 序列化後的 Error | — |
+| 帶值拒絕 | `rejectWithValue` | 自訂值 | undefined | — |
+| 中止 | `thunkAPI.signal` 或外部 `abort()` | undefined | AbortError | `meta.aborted` 為 true |
+| 條件跳過 | `condition` 回 false | undefined | undefined | `meta.condition` 為 true，`meta.requestStatus` 為 rejected |
+
+* 驗：`race.js` 以 `meta.aborted` 計數，`optimistic.js` 以 `action.payload.item` 取回失敗項，`condition.js` 以 `meta.condition` 計數。
+* 讀：呼叫端若用 `await dispatch(...)` 而不接 `unwrapResult`，失敗不會拋出，只會拿到 rejected action，錯誤被靜默吞掉。
+* 讀：條件跳過走的是 rejected 通道，`meta.requestStatus` 為 `rejected`，但 `meta.condition` 為 true 且 `meta.aborted` 為 false，可與真失敗區分。
+* 中止路徑的細節與反例見 §11.8。
+
+### 6.3 高頻儲存過期回包丟棄實作
+
+* 因：先發後到的回包會覆寫新狀態。
+* 行：`race.js` 連發兩次真 POST，中止第一次。
+* 果：一敗一勝，勝者為第二次，`status` 回到 `idle`。
+* 驗：`deno run --allow-net race.js`。
+
+```text
+saved: {"title":"second"}
+aborted: 1
+ok - first request aborted
+ok - winner is the second draft
+```
+
+* 獨家：RTK 外部 `abort()` 走快速通道，`rejected.payload` 為空而標記在 `meta.aborted`，斷言須看後者而非前者。
+
+### 6.4 condition：請求前就擋掉重複呼叫
+
+* 因：6.3 的中止只在請求已發出後生效。使用者重複點擊時，第二次呼叫仍會打到後端，浪費一次往返並可能污染後端資料。
+* 行：`condition.js` 以 `condition` 回傳 false 跳過第二次 dispatch，讀取回傳值的 `meta.condition`。
+* 果：被跳過的 thunk 不進 payload creator，`pending` 不發，狀態零變動，`getState()` 連引用都沒換。
+* 驗：`deno run --allow-net condition.js`。
+
+```text
+skipped meta: {"arg":"redux","rejectedWithValue":false,"requestStatus":"rejected","aborted":false,"condition":true}
+timeline: ["pending","idle","pending","idle"]
+ok - second dispatch skipped by condition
+ok - condition flag set without abort
+ok - no pending dispatched for skipped request
+ok - state reference unchanged after skip
+```
+
+* 讀：跳過走的是 rejected 通道，`meta.requestStatus` 為 `rejected`，但 `meta.condition` 為 true 而 `meta.aborted` 為 false。三個旗標缺一不可，只看 `rejected` 會誤判成網路失敗。
+* 註：`condition` 擋的是「已發出前」，競態仍歸 6.3 管；兩者互補不可互相取代。
+* companion：`condition.js`，已驗證。
+
+### 6.5 extraReducers 解耦副作用與純歸約
+
+* Thunk 可測，Slice 可重放，兩者以 `extraReducers` 解耦。
+* 副作用隔離邊界定稿。
+* 測試線：Slice 離線餵 Action 斷言狀態，Thunk mock 網路單測，兩層各自可測，互不牽連。
+* 機制細節見 §3.5。
+
+---
+
+## 7. 實戰上：動態表單引擎
+
+### 7.1 多步驟欄位依賴模型 Slice 切分
+
+* 因：欄位依賴若散落各處，增一個型別即全盤回歸。
+* 行：`form.js` 拆為 `values`、`errors`、`meta` 三分支。
+* 果：公司型別缺稅號即報錯，規則收斂於 `validate` 一處。
+* 驗：`deno run --allow-net --allow-read --allow-write form.js`。
+
+```text
+errors when company lacks taxId: {"taxId":"company requires taxId"}
+ok - dependency error appears
+```
+
+### 7.2 高頻輸入校驗狀態外置實作
+
+* 因：校驗若寫進 Reducer，高頻輸入即高頻重算。
+* 行：輸入只寫 `values`，校驗結果寫 `errors`，補值重校驗。
+* 果：錯誤出現後可消除，`meta.dirty` 獨立標髒。
+* 驗：`ok - error clears after fix` / `ok - input dirties meta only`。
+
+### 7.3 高頻分發效能瓶頸伏筆記錄
+
+* 記錄高頻 `dispatch` 日誌量與校驗開銷，為 §9.2 檢查成本鋪墊。
+* 只記錄現象，解法在深水區。
+
+本章追問見 §11.5。
+
+---
+
+## 8. 實戰下：時間旅行、持久化與容錯
+
+### 8.1 高階 Slice 封裝 Past Present Future 實作
+
+* 因：歷史若侵入業務 Slice，每個 Slice 都要重寫一遍。
+* 行：`history.js` 以高階 Slice 包裹原 Slice，狀態擴為三元組。
+* 果：連續三次改標題，`past` 長度為 3。
+* 驗：`deno run --allow-net --allow-read --allow-write history.js`。
+
+```text
+past length after 3 edits: 3
+ok - past grows with every action
+```
+
+* 獨家：draft 不可直接入棧，內層歸約原地改寫同一 draft 造成別名污染，必須先 `current()` 快照。此坑由本節真機驗出，非轉述。
+* 機制同源：`addMatcher` 攔截特定前綴的 action，見 §3.5。
+
+### 8.2 Undo Redo 空棧行為實作
+
+* 行：`undo` 回到第二版，`redo` 回到第三版，空棧 `undo` 一次。
+* 果：指針移動正確，空操作不崩潰不改狀態。
+* 驗：`ok - undo returns to second` / `ok - redo returns to third` / `ok - undo on empty past is no-op`。
+
+### 8.3 全量快照落檔往返與增量重放對比
+
+* 因：快照與重放各有代價，選型要有位元組數依據。
+* 行：`persist.js` 快照寫暫存檔讀回，同時同一序列重放。
+* 果：兩條路徑皆等於線上狀態；本例快照 84 位元組，日誌 130 位元組。
+* 驗：`deno run --allow-net --allow-read --allow-write persist.js`。
+
+```text
+snapshot bytes: 84
+log bytes: 130
+ok - snapshot roundtrip equals live state
+ok - replay equals live slice
+```
+
+### 8.4 preloadedState 水合：從檔案回到活著的 Store
+
+* 因：8.3 只證明快照能落檔能讀回，缺最後一跳。讀回來的位元組如何變成一個活著的 Store，少了這跳，持久化只是檔案操作而非狀態恢復。
+* 行：`hydrate.js` 以 `configureStore({ reducer, preloadedState })` 把讀回的 JSON 灌成初始狀態，再 dispatch 一次新 action，確認可在既有狀態上繼續寫。
+* 果：初始 `getState()` 與落檔內容逐欄相等；水合後的 dispatch 不覆寫既有欄位。
+* 驗：`deno run --allow-net --allow-read --allow-write hydrate.js`。
+
+```text
+hydrated: {"todos":{"items":[{"id":"t1","text":"persist me"},{"id":"t2","text":"replay me"}]}}
+ok - hydrated store equals persisted snapshot
+ok - hydrated store equals live state
+ok - dispatch after hydrate keeps loaded data
+ok - new item appended after hydrate
+ok - original store untouched
+```
+
+* 讀：水合得到的是另一個 Store，與原 Store 互不影響，最後一條斷言即驗此點。
+* 註：水合與 §8.2 的時間旅行互補，一條從檔案進，一條從事件進，兩條路徑終點都是同一個純歸約。
+* companion：`hydrate.js`，已驗證。
+
+### 8.5 樂觀推進失敗補償回滾實作
+
+* 因：等確認再渲染，弱網下每步都卡。
+* 行：`optimistic.js` 真 POST 成功一條，錯誤路徑 POST 一條。
+* 果：成功條確認保留，失敗條回滾消失，最終只剩一條。
+* 驗：`deno run --allow-net optimistic.js`。
+
+```text
+list: [{"id":"good","title":"real post","confirmed":true}]
+ok - success path confirmed
+ok - failure path rolled back
+```
+
+本章追問見 §11.6。
+
+---
+
+## 9. 深水區：中介層、監聽、動態注入與跨執行緒
+
+### 9.1 自訂 Logger 洋蔥執行順序打點
+
+* 因：洋蔥順序口說無憑。
+* 行：`middleware.js` 以打點中介層記錄進出。
+* 果：`enter` 先於 `leave`，且 `leave` 時可見新狀態。
+* 驗：`deno run --allow-net --allow-read --allow-write middleware.js`。
+
+```text
+onion order: ["enter todos/added","leave todos/added items=1"]
+ok - enter before leave
+```
+
+### 9.2 序列化與不可變檢查成本開關實測
+
+* 因：檢查是深水區最貴的隱形成本，也是跨執行緒的前置約束。
+* 行：劫持 `console.error` 捕獲 `Date` 報警；2000 條實體開關檢查各跑一次。
+* 果：報警 2 條；本機單次實測開檢查 14.06ms，關檢查 1.68ms。
+* 驗：同上。
+
+```text
+serializable alarms: 2
+ms with checks: 14.06
+ms without checks: 1.68
+ok - non-serializable Date triggers alarm
+```
+
+* 獨家：同機實測數字，非理論推演；生產包剔除報警，故本檔用 `?dev` 並在註釋中說明。數字隨機器浮動，斷言只鎖報警數量。
+* 檢查內容由 `getDefaultMiddleware` 的 `serializableCheck` 與 `immutableCheck` 兩個開關控制。
+
+### 9.3 createListenerMiddleware 防抖取消實作
+
+* 因：手寫 `subscribe` 快照管理易漏取消。
+* 行：`listener.js` 以 100ms 間隔連發兩次，300ms 防抖加 `cancelActiveListeners` 保證只落子一次。
+* 果：兩次輸入皆記錄，一次落子，勝者為最新值。
+* 驗：`deno run --allow-net --allow-read --allow-write listener.js`。
+
+```text
+titles seen: ["hello","hello world"]
+savedCount: 1
+ok - only latest effect lands
+```
+
+### 9.4 take：等待後續動作再落子
+
+* 因：9.3 用取消處理「後到者勝」，但有些流程不是取消而是等待：先收到輸入，等確認動作到來才落子。此時需要順序控制，不是取消。
+* 行：`listener-take.js` 在 effect 內 `await api.take((action) => action.type === 'form/confirmed')`，主執行緒先 dispatch 輸入再 dispatch 確認。
+* 果：確認動作到來前 effect 不動作，確認後才派發一次落子；等待期間不重複執行。
+* 驗：`deno run --allow-net listener-take.js`。
+
+```text
+order: ["effect-entered","take-resolved:form/confirmed","saved"]
+before confirm savedCount: 0
+after confirm savedCount: 1
+ok - effect waits for confirm
+ok - lands once after confirm
+```
+
+* 讀：`take` 回傳的是符合條件的第一個 action，不只是布林。等待期間 store 照常可寫，`savedCount` 停在 0。
+* 註：`take` 決定等誰，`cancelActiveListeners` 決定取消誰，`condition` 決定擋誰。三者是副作用編排的最小指令集。
+* companion：`listener-take.js`，已驗證。
+
+### 9.5 未變更分支引用不變基準測試
+
+* 因：結構共享若無規模數字，即是形容詞。
+* 行：`sharing.js` 2000 條改一條，逐引用比對。
+* 果：1999 個引用全穩，本機單次實測耗時 2.76ms。
+* 驗：`deno run --allow-net --allow-read --allow-write sharing.js`。
+
+```text
+stable refs: "1999/1999"
+update ms: 2.76
+ok - all untouched refs stable
+```
+
+### 9.6 真注入真清理與孤島狀態移除實作
+
+* 因：舊版 `dynamic.js` 以空派發冒充注入，屬作假。
+* 行：`dynamic.js` 以 `rootReducer.inject()` 真注入，以 `replaceReducer` 真清理，注入與清理後各補一次標記派發以刷新狀態。
+* 果：注入前分支為 `undefined`，注入後可分發，卸載後孤島消失；舊快照引用即洩漏源。
+* 驗：`deno run --allow-net --allow-read --allow-write dynamic.js`。
+
+```text
+lazy before inject: undefined
+lazy after inject: {"loaded":false,"count":0}
+lazy after unload: undefined
+ok - island state removed after unload
+```
+
+### 9.7 真跨執行緒同步與 DataCloneError 實作
+
+* 因：舊版 `bridge.js` 只是進程內 JSON 往返，冒充跨執行緒。
+* 行：`bridge.js` 配 `bridge-worker.js` 真 Worker，`postMessage` 只傳 Action；再傳含函數載荷。
+* 果：Worker 端歸約後狀態回傳一致；函數載荷當場拋 `DataCloneError`。
+* 驗：`deno run --allow-net --allow-read bridge.js`。
+
+```text
+worker state: {"todos":{"items":[{"id":"t1","text":"from main"}]}}
+clone error: "DataCloneError"
+ok - function payload throws DataCloneError
+```
+
+* 獨家：呼應 §9.2 序列化約束，跨執行緒即其物理執行。
+
+### 9.8 dispatch 重入與 Reducer 禁則
+
+* 因：thunk 與 listener 都在 Store 內部再 dispatch，改寫順序與歸約時刻的關係是多數人踩坑處。Redux 對「在 Reducer 內 dispatch」是明確禁止的，但禁止的原因值得實測。
+* 行：`reentrant.js` 同時載入生產包與 `?dev` 開發包，各建一個 Store，各在 Reducer 內 dispatch 一次並捕捉錯誤；再以 thunk 在 Store 內部 dispatch，記錄訂閱通知順序。
+* 果：兩種建置皆擋下這次改寫，狀態維持 0。Redux 對應的錯誤碼為 9，開發包才給完整文案。
+* 驗：`deno run --allow-net reentrant.js`。
+
+```text
+prod error: "Minified Redux error #9; visit https://redux.js.org/Errors?code=9 ..."
+dev error: "You may not call store.getState() while the reducer is executing. ..."
+order: ["subscriber:0","thunk-start","subscriber:1","thunk-end","subscriber:1"]
+notifications: [0,1,1]
+ok - dispatch inside reducer throws
+ok - prod build reports redux error 9
+ok - dev build reports reducer store guard
+ok - state unchanged after rejected dispatch
+ok - nested dispatch in thunk is ordered
+ok - nested dispatch reached the store
+ok - subscriber notified on every dispatch
+```
+
+* 讀：生產包走 Redux 自身的禁則，錯誤碼 9 對應 Reducers may not dispatch actions。開發包多一層 RTK 量測包裝，它先呼叫 `getState()`，撞上 Redux 的歸約期禁讀護欄，錯誤碼換成 3。同一次違例，兩種建置給出不同文案，但都擋下。
+* 讀：Thunk 內 dispatch 合法，順序固定為 `pending` 通知 → thunk 主體 → 內層 dispatch 通知 → thunk 收尾 → `fulfilled` 通知。
+* 讀：訂閱者在每次 dispatch 都會被通知，即使狀態引用未變。此處通知三次，狀態只改一次。React Redux 之所以還要在 `useSelector` 再做一次引用比對，根因在此。
+* companion：`reentrant.js`，已驗證。
+
+本章追問見 §11.7。
+
+---
+
+## 10. 邊界與反模式
+
+### 10.1 因果圖譜一句話回顧
+
+Redux 價值在於建立嚴格的狀態變更因果圖譜，而非樣板多寡。每個狀態皆可指認產出它的 Action，每個 Action 皆可重放驗證。§2.2 以兩次分發鎖定此語意，§3.3 以無關分支引用不變證明正交，§5.2 以記憶化計數證明派生可觀測，§6.3 以中止語意證明競態可收斂，§9.5 以 1999 個穩定引用證明共享可度量。圖譜完整，樣板才有討論餘地。
+
+### 10.2 退回局部狀態與閉包判定條件
+
+| 訊號 | 判定 | 本文章節對照 |
+| :-- | :-- | :-- |
+| 跨元件共享 | 建 Slice | §7.1 表單三分支 |
+| 需回溯重放 | 建 Slice | §8.1 歷史三元組 |
+| 需持久化或跨執行緒同步 | 建 Slice | §8.3 §8.4 快照、§9.7 橋接 |
+| 競態須收斂 | 建 Slice | §6.3 競態、§8.5 樂觀 |
+| 生命週期不出元件 | 不建 Slice | 輸入框聚焦、開關摺疊、單頁篩選字串 |
+| 單純派生顯示 | 不建 Slice | §5.1 改用 selector 而非 Slice |
+
+四個建 Slice 訊號居其一即成立，否則一律退回局部狀態、閉包或 URL。
+
+### 10.3 非序列化進 Store 等四條反模式清單
+
+* 存可算物見 §5.2 反例，深層巢狀見 §4.1，非序列化進 Store 見 §9.2 報警與 §9.7 拋錯，Thunk 內業務分支爆炸見 §6.5。
+* 每條綁前文證據編號，不空談。
+
+### 10.4 Headless 核心演進方向展望
+
+狀態與視圖解耦後，Store 退為無頭核心。視圖層只訂閱 selector 輸出，不持有真相。同一核心可接 Web、桌面、Worker 三端，各端以 Action 同步。此即 §9.7 橋接的推廣：傳 Action 不傳函數，傳快照不傳引用。演進不在 API 增減，而在邊界收緊。
+
+---
+
+## 11. 追問集：八個常見誤解的邊界
+
+全節復用正文 companion 驗證，不新增檔案。每條追問須含正文沒有過的新結論或反例，並標明證據編號。
+
+### 11.1 單一數據源是否指全域只有一個變數
+
+否。指寫入口唯一，讀快照分叉。`store.js` 復用驗證，不新增檔案。
+
+```js
+// store.js
+const before = store.getState()
+store.dispatch(counterSlice.actions.incremented())
+const after = store.getState()
+```
+
+`before.value` 恆為 0，`after.value` 為 2，`before !== after`。新結論：唯讀由換引用實現，而非凍結變數。舊快照保留舊值供比對回退，新快照承載新值供渲染訂閱。反例：持有 `before` 並改其欄位，不會寫回 Store，下次 `getState` 仍取歸約產物。§2.1 插隊改寫在此無處落子，因改寫路徑只剩 dispatch 一條。
+
+### 11.2 直接改 state 為何不污染舊快照
+
+否。`slice.js` 內寫 `state.items.push`，舊快照不會跟著改。機制見 §3.4，追問補的是邊界。
+
+正文沒有的新結論：此處 `state` 是 Immer 草稿，不是舊快照。提交時按改動路徑換引用，未碰分支沿用舊引用。證據即 §3.2 加 §3.3 合讀：`prev.todos.items !== next.todos.items` 同時 `prev.filter === next.filter`。反例：若繞過 Toolkit 手寫 `prev.todos.items.push`，舊快照當場污染，§2.3 斷言即翻紅。外觀改寫只在草稿域內合法，出了 Reducer 即恢復唯讀語意。
+
+### 11.3 深層巢狀何時該拆平
+
+否，非凡深層皆須拆平。復用 `nested-bad.js` 與 `adapter.js`，不新增檔案。
+
+正文沒有的新結論：拆平時機看更新是否跨實體，不看層數。單實體內深層欄位固定歸屬，可保留巢狀，改寫成本限於單路徑。跨實體列表、按 id 查找、排序與局部更新並存時須拆平。證據：§4.1 四層祖先全換引用尚可接受，因只動一個表單；§4.3 `updateOne` 只換被改實體引用，未碰實體引用全穩，此語意巢狀給不出。反例：把書籍列表嵌回 `state.form.sections` 深層，再做按標題排序，每次排序全樹換引用，記憶化 selector 全線失效。
+
+### 11.4 記憶化是否保證永不重算
+
+否。復用 `selector.js`，不新增檔案。
+
+```js
+// selector.js
+const first = selectByAuthor(store.getState(), 'kai')
+const second = selectByAuthor(store.getState(), 'kai')
+```
+
+正文沒有的新結論：重算邊界由輸入引用與參數共同決定。同參同態回同引用，`recomputations()` 停在 1；換作者即換參數，計數漲到 2。反例在 §5.2 末尾：把 `kaiCount` 存進 Store，新增待辦後原料變而存量不變，`stored derivation goes stale` 翻紅。派生是計算過程，不是狀態分支，入庫即製造第二數據源。
+
+### 11.5 dirty 是否等於有錯
+
+否。復用 `form.js`，不新增檔案。
+
+正文沒有的新結論：`values` 存輸入事實，`errors` 存校驗結果，`meta.dirty` 只標輸入行為發生過，三者正交。證據：輸入公司型別後 `mid.meta.dirty` 為真而 `mid.errors` 為空，補稅號後錯誤消除但 `dirty` 不回落。反例：把 `validate` 寫進 Reducer，高頻輸入觸發高頻重算，校驗開銷混入歸約路徑，§9.2 檢查成本即其放大版。校驗是派生過程，外置才可按需觸發。
+
+### 11.6 快照與重放是否等價可互換
+
+語意等價，代價不等。復用 `persist.js`、`history.js`、`optimistic.js`，不新增檔案。
+
+正文沒有的新結論：全量快照攜完整形狀，讀回即用，但位元組隨狀態線性漲；增量重放只存 Action 序列，小量變更更省，但依賴日誌完整與 Reducer 純度。本例快照 84 位元組，日誌 130 位元組，長尾下結論反轉，選型看位元組數不看喜好。樂觀推進是第三條路：先寫未確認條目再以後台結果確認或回滾，成功保留，失敗按 id 移除。反例：回滾按索引刪除會在併發下錯刪，須按 id 冪等補償。
+
+### 11.7 非序列化載荷是否只影響持久化
+
+否。復用 `middleware.js` 與 `bridge.js`，不新增檔案。
+
+正文沒有的新結論：同一約束在三處以不同形態現身。開發期 `serializableCheck` 以 `console.error` 報警，§9.2 實測報警 2 條。跨執行緒 `postMessage` 以結構化複製強制執行，函數載荷當場拋 `DataCloneError`。落檔 JSON 以靜默丟失執行，函數與類實例寫出即變形。三處同源，修法同一：載荷只傳純數據，函數、類實例、`Date` 等置於載荷之外或轉為字串 id。§9.2 與 §9.7 合讀，約束不再是風格建議，而是物理邊界。
+
+### 11.8 中止後 rejected.payload 是否攜帶原因
+
+否。復用 `race.js`，不新增檔案。
+
+正文沒有的新結論：外部 `abort()` 走快速通道，`rejected.payload` 為空，標記落在 `action.meta.aborted`。證據即 `race.js` 以 `meta.aborted` 計數，而非讀 payload。反例：斷言 payload 非空會在中止路徑恆敗，誤判為網路錯。推論：重發覆寫、切頁取消、元件卸載丟棄皆同語意，先到者讓位，後到者落子，`status` 回 `idle` 才算競態收斂。對照表見 §6.2。
+
+---
+
+## 12. 系列規劃與附篇
+
+### 12.1 附篇：RTK Query 數據層
+
+* 另篇處理，不塞入正文：`api` 以 `createApi` 配 `fetchBaseQuery` 與 `tagTypes`，`cache-demo` 驗 `providesTags` 配 `invalidatesTags`，`polling` 驗輪詢。
+* 分工線：伺服器端緩存歸 Query，客戶端狀態歸 Slice。
+
+### 12.2 候選篇章
+
+* RTK Query 數據層：`createApi`、`fetchBaseQuery`、標籤失效、輪詢與樂觀更新。
+* Redux DevTools 時間旅行：快照序列、狀態跳轉、重放，與 §8.3 對接。
+* RTK 源碼拆解：`configureStore` 預設中介層鏈、`createSlice` 的 action type 產生規則、`createEntityAdapter` 的索引結構。
+* 效能基準：Immer 開關成本、selector 記憶化收益、大 state 更新量測。

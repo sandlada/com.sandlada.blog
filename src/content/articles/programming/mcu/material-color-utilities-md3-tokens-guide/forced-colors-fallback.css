@@ -1,0 +1,41 @@
+/* forced-colors-fallback.css */
+
+@media (forced-colors: active) {
+  :root {
+    --md-sys-color-primary: Highlight;
+    --md-sys-color-on-primary: HighlightText;
+    --md-sys-color-surface: Canvas;
+    --md-sys-color-on-surface: CanvasText;
+    --md-sys-color-outline: ButtonBorder;
+  }
+
+  /* 確保關鍵按鈕與容器具備高對比度可見邊框 */
+  button,
+  input,
+  select,
+  textarea,
+  [role="button"],
+  .surface-card,
+  .surface-container {
+    forced-color-adjust: none;
+    border: 1px solid ButtonBorder !important;
+    outline-color: Highlight !important;
+  }
+
+  /* 鏈接與聚焦狀態回退至系統預設高亮色 */
+  a,
+  a:visited {
+    color: LinkText !important;
+  }
+
+  a:hover,
+  a:active {
+    color: ActiveText !important;
+  }
+
+  /* 禁用半透明遮罩，直接使用純色背景 */
+  .state-layer,
+  .scrim-overlay {
+    background: transparent !important;
+  }
+}

@@ -1,12 +1,11 @@
+/// <reference path="../.astro/types.d.ts" />
 
-// declare global {
+declare module 'https://esm.sh/@material/material-color-utilities@0.4.0' {
+    export * from '@material/material-color-utilities'
+}
 
-//     // type Font = 'sans' | 'serif'
-
-//     // interface HTMLElementEventMap {
-//     //     "font:attribute-change": CustomEvent<{ font: Font }>
-//     // }
-
-// }
-
-// export { };
+declare module 'https://*' {
+    const content: any
+    export default content
+    export * from 'https://*'
+}

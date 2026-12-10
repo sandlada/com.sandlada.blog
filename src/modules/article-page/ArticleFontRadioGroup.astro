@@ -3,51 +3,53 @@
 ---
 
 <form id="article-page-font-form" method="dialog" aria-label="A form that switches between sans and serif fonts.">
-    <label aria-label="Selecting this option will change the font of the web page to sans.">
-        <span>Sans</span>
-        <md-radio name="font" value="sans" checked></md-radio>
-    </label>
-    <label aria-label="Selecting this option will change the font of the web page to serif.">
-        <span>Serif</span>
-        <md-radio name="font" value="serif"></md-radio>
-    </label>
+    <mdc-select variant="outlined" name="font" label="Font" value="sans">
+        <mdc-select-option value="sans">Sans</mdc-select-option>
+        <mdc-select-option value="serif">Serif</mdc-select-option>
+    </mdc-select>
 </form>
 
 <script>
-    window.addEventListener('DOMContentLoaded', () => {
-        const form = document.querySelector(`#article-page-font-form`) as HTMLFormElement
-        
-        const getFormData = (): 'sans' | 'serif' => {
-            const data = new FormData(form)
-            return data.get('font') as 'sans' | 'serif' | null ?? 'sans'
-        }
+    import type { MDCSelect } from '@sandlada/mdc/components/select';
+
+    window.addEventListener('DOMContentLoaded', async () => {
+        await Promise.all([
+            customElements.whenDefined('mdc-select'),
+            customElements.whenDefined('mdc-select-option'),
+        ]);
+
+        const form = document.querySelector(`#article-page-font-form`) as HTMLFormElement | null;
+        const fontSelect = form?.querySelector(`mdc-select[name="font"]`) as MDCSelect | null;
+        if (!form || !fontSelect) return;
+
+        const getSelectedFont = (): 'sans' | 'serif' => {
+            return fontSelect.value === 'serif' ? 'serif' : 'sans';
+        };
 
         const updateRootAttribute = (font: 'sans' | 'serif') => {
-            document.documentElement.dispatchEvent(new CustomEvent('font:attribute-change', { 
-                detail: {
-                    font,
-                },
-                bubbles: true,
-            }))
-        }
+            document.documentElement.dispatchEvent(
+                new CustomEvent('font:attribute-change', {
+                    detail: {
+                        font,
+                    },
+                    bubbles: true,
+                }),
+            );
+        };
 
-        form.addEventListener('change', (e: Event) => {
-            const font = getFormData()
-            updateRootAttribute(font)
-        })
+        fontSelect.selectedIndex = 0;
 
-        form.dispatchEvent(new Event('change'))
-    })
-</script>
+        fontSelect.addEventListener('change', () => {
+            updateRootAttribute(getSelectedFont());
+        });
 
-<script>
-    import '@material/web/radio/radio.js'
+        updateRootAttribute(getSelectedFont());
+    });
 </script>
 
 <style>
     #article-page-font-form {
         display: inline-flex;
-        gap: 12px;
         align-items: center;
     }
 </style>

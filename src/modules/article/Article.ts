@@ -43,8 +43,8 @@ export class Article {
     public static async GetReferencedReferences(
         references: TArticle['references'],
     ): Promise<Array<{
-        id?: string;
-        url?: string;
+        id?: string | undefined;
+        url?: string | undefined;
         article: CollectionEntry<'articles'> | null;
     }>> {
         if (references.length === 0) return [];

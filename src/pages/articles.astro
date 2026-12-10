@@ -1,5 +1,5 @@
 ---
-import PageMeta from "@sandlada/astro-page-meta/PageMeta.astro"
+import PageMeta from "@sandlada/astro-page-meta"
 import RootHTMLLayout from "../layouts/RootHTMLLayout.astro"
 import { Article } from "../modules/article/Article"
 import SearchBar from "../components/search-bar/SearchBar.astro"
@@ -22,9 +22,13 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site)
 <RootHTMLLayout lang="zh-Hant">
     <PageMeta
         slot="head"
-        title="Kai Orion's Blog"
+        title="Articles - Kai Orion's Blog"
         description="All of Kai Orion's blog posts are listed here."
-        robots="noindex, follow"
+        keywords="sandlada, kai-orion, blog, articles, tech"
+        applicationName="Kai Orion's Blog"
+        ogSiteName="Kai Orion's Blog"
+        ogLocale="zh_TW"
+        robots="index, follow"
         ogType="website"
         author="Kai Orion"
         url={canonicalUrl.href}
@@ -32,7 +36,6 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site)
         icon={BlogIcon}
         image={WebsiteCover}
         imageAlt="A website icon with the word Blog written in the center."
-
     />
 
     <NavigationablePageLayout slot="body">

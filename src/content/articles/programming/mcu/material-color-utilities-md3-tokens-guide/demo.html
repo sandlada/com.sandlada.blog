@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>MCU Demo — HCT to DynamicScheme 2025</title>
+    <style>
+        :root {
+            --md-sys-color-primary: #6750a4;
+            --md-sys-color-on-primary: #ffffff;
+            --md-sys-color-surface: #fffbfe;
+            --md-sys-color-on-surface: #1c1b1f;
+        }
+        body {
+            font-family: 'Roboto Flex', system-ui, sans-serif;
+            margin: 0;
+            padding: 24px;
+            background: var(--md-sys-color-surface);
+            color: var(--md-sys-color-on-surface);
+        }
+        .card {
+            padding: 16px;
+            border-radius: 12px;
+            background: var(--md-sys-color-surface);
+            border: 1px solid var(--md-sys-color-outline, #79747e);
+            margin-bottom: 16px;
+        }
+        .swatch {
+            display: inline-block;
+            width: 48px;
+            height: 48px;
+            border-radius: 8px;
+            border: 1px solid rgba(0,0,0,0.1);
+            vertical-align: middle;
+            margin-right: 8px;
+        }
+        #dropZone {
+            border: 2px dashed var(--md-sys-color-outline);
+            border-radius: 12px;
+            padding: 24px;
+            text-align: center;
+            cursor: pointer;
+        }
+    </style>
+</head>
+<body>
+    <h1>MCU Demo — 图像到主题 2025</h1>
+    <div id="dropZone">拖拽图片至此或点击选择</div>
+    <input id="fileInput" type="file" accept="image/*" hidden />
+    <div id="output" class="card">
+        <p>种子色：<span id="seedHex">-</span> <span id="seedSwatch" class="swatch"></span></p>
+        <p>primary：<span id="primaryHex">-</span> <span id="primarySwatch" class="swatch"></span></p>
+        <pre id="cssOutput" style="white-space: pre-wrap; font-size: 12px"></pre>
+    </div>
+
+    <script type="module">
+        // demo.html — 2025 specVersion
+        import {
+            Hct,
+            DynamicScheme,
+            Variant,
+            hexFromArgb,
+            redFromArgb,
+            greenFromArgb,
+            blueFromArgb,
+            QuantizerCelebi,
+            Score,
+            DislikeAnalyzer,
+            Contrast
+        } from 'https://esm.sh/@material/material-color-utilities@0.4.0'
+
+        const dropZone = document.getElementById('dropZone')
+        const fileInput = document.getElementById('fileInput')
+        const seedHexEl = document.getElementById('seedHex')
+        const seedSwatch = document.getElementById('seedSwatch')
+        const primaryHexEl = document.getElementById('primaryHex')
+        const primarySwatch = document.getElementById('primarySwatch')
+        const cssOutput = document.getElementById('cssOutput')
+
+        function getStandardRoles(scheme) {
+            const c = scheme.colors
+            return [
+                { token: '--md-sys-color-primary', dynamicColor: c.primary() },
+                { token: '--md-sys-color-on-primary', dynamicColor: c.onPrimary() },
+                { token: '--md-sys-color-primary-container', dynamicColor: c.primaryContainer() },
+                { token: '--md-sys-color-on-primary-container', dynamicColor: c.onPrimaryContainer() },
+                { token: '--md-sys-color-primary-fixed', dynamicColor: c.primaryFixed() },
+                { token: '--md-sys-color-on-primary-fixed', dynamicColor: c.onPrimaryFixed() },
+                { token: '--md-sys-color-secondary', dynamicColor: c.secondary() },
+                { token: '--md-sys-color-on-secondary', dynamicColor: c.onSecondary() },
+                { token: '--md-sys-color-secondary-container', dynamicColor: c.secondaryContainer() },
+                { token: '--md-sys-color-on-secondary-container', dynamicColor: c.onSecondaryContainer() },
+                { token: '--md-sys-color-tertiary', dynamicColor: c.tertiary() },
+                { token: '--md-sys-color-on-tertiary', dynamicColor: c.onTertiary() },
+                { token: '--md-sys-color-tertiary-container', dynamicColor: c.tertiaryContainer() },
+                { token: '--md-sys-color-on-tertiary-container', dynamicColor: c.onTertiaryContainer() },
+                { token: '--md-sys-color-surface', dynamicColor: c.surface() },
+                { token: '--md-sys-color-surface-dim', dynamicColor: c.surfaceDim() },
+                { token: '--md-sys-color-surface-bright', dynamicColor: c.surfaceBright() },
+                { token: '--md-sys-color-surface-container-lowest', dynamicColor: c.surfaceContainerLowest() },
+                { token: '--md-sys-color-surface-container-low', dynamicColor: c.surfaceContainerLow() },
+                { token: '--md-sys-color-surface-container', dynamicColor: c.surfaceContainer() },
+                { token: '--md-sys-color-surface-container-high', dynamicColor: c.surfaceContainerHigh() },
+                { token: '--md-sys-color-surface-container-highest', dynamicColor: c.surfaceContainerHighest() },
+                { token: '--md-sys-color-on-surface', dynamicColor: c.onSurface() },
+                { token: '--md-sys-color-on-surface-variant', dynamicColor: c.onSurfaceVariant() },
+                { token: '--md-sys-color-outline', dynamicColor: c.outline() },
+                { token: '--md-sys-color-outline-variant', dynamicColor: c.outlineVariant() },
+                { token: '--md-sys-color-error', dynamicColor: c.error() },
+                { token: '--md-sys-color-on-error', dynamicColor: c.onError() },
+                { token: '--md-sys-color-error-container', dynamicColor: c.errorContainer() },
+                { token: '--md-sys-color-on-error-container', dynamicColor: c.onErrorContainer() },
+                { token: '--md-sys-color-background', dynamicColor: c.background() },
+                { token: '--md-sys-color-on-background', dynamicColor: c.onBackground() },
+                { token: '--md-sys-color-surface-variant', dynamicColor: c.surfaceVariant() },
+                { token: '--md-sys-color-inverse-surface', dynamicColor: c.inverseSurface() },
+                { token: '--md-sys-color-inverse-on-surface', dynamicColor: c.inverseOnSurface() },
+                { token: '--md-sys-color-shadow', dynamicColor: c.shadow() },
+                { token: '--md-sys-color-scrim', dynamicColor: c.scrim() },
+                { token: '--md-sys-color-surface-tint', dynamicColor: c.surfaceTint() }
+            ]
+        }
+
+        function sampleImage(image, sourceWidth, sourceHeight, options = {}) {
+            const targetWidth = options.targetWidth ?? 128
+            const targetHeight = options.targetHeight ?? 128
+            const alphaThreshold = options.alphaThreshold ?? 250
+
+            const scale = Math.min(targetWidth / sourceWidth, targetHeight / sourceHeight, 1.0)
+            const drawWidth = Math.max(1, Math.round(sourceWidth * scale))
+            const drawHeight = Math.max(1, Math.round(sourceHeight * scale))
+
+            const canvas = typeof OffscreenCanvas !== 'undefined'
+                ? new OffscreenCanvas(drawWidth, drawHeight)
+                : document.createElement('canvas')
+
+            canvas.width = drawWidth
+            canvas.height = drawHeight
+
+            const ctx = canvas.getContext('2d', { willReadFrequently: true })
+            if (!ctx) throw new Error('無法創建 2D 渲染上下文')
+
+            ctx.drawImage(image, 0, 0, drawWidth, drawHeight)
+            const imageData = ctx.getImageData(0, 0, drawWidth, drawHeight)
+            const data = imageData.data
+            const totalPixels = drawWidth * drawHeight
+
+            const argbPixels = new Uint32Array(totalPixels)
+            let validCount = 0
+
+            for (let i = 0; i < data.length; i += 4) {
+                const r = data[i]
+                const g = data[i + 1]
+                const b = data[i + 2]
+                const a = data[i + 3]
+                if (a >= alphaThreshold) {
+                    const argb = (0xff << 24) | ((r & 0xff) << 16) | ((g & 0xff) << 8) | (b & 0xff)
+                    argbPixels[validCount++] = argb >>> 0
+                }
+            }
+            return argbPixels.subarray(0, validCount)
+        }
+
+        function quantizePixels(pixelBuffer, maxColors = 128) {
+            if (pixelBuffer.length === 0) return new Map()
+            return QuantizerCelebi.quantize(pixelBuffer, maxColors)
+        }
+
+        function extractSeedColors(quantizedColors, desiredCount = 1, fallbackArgb = 0xff6750a4) {
+            if (quantizedColors.size === 0) return [fallbackArgb]
+            const rankedColors = Score.score(quantizedColors, { desired: desiredCount, fallbackColorARGB: fallbackArgb, filter: true })
+            return rankedColors.length > 0 ? rankedColors : [fallbackArgb]
+        }
+
+        function compileCssTheme(scheme, selector = ':root', includeP3 = true) {
+            const srgbLines = []
+            const p3Lines = []
+            for (const { token, dynamicColor } of getStandardRoles(scheme)) {
+                if (!dynamicColor) continue
+                const argb = dynamicColor.getArgb(scheme)
+                const hex = hexFromArgb(argb)
+                srgbLines.push(`  ${token}: ${hex};`)
+                if (includeP3) {
+                    // 警告：示意近似（r/255 直映），生產請經 colorjs.io sRGB→P3 矩陣
+                    const r = (redFromArgb(argb) / 255).toFixed(4)
+                    const g = (greenFromArgb(argb) / 255).toFixed(4)
+                    const b = (blueFromArgb(argb) / 255).toFixed(4)
+                    p3Lines.push(`    ${token}: color(display-p3 ${r} ${g} ${b});`)
+                }
+            }
+            let css = `${selector} {\n${srgbLines.join('\n')}\n}`
+            if (includeP3 && p3Lines.length > 0) css += `\n\n@supports (color: color(display-p3 1 1 1)) {\n  ${selector} {\n${p3Lines.join('\n')}\n  }\n}`
+            return css
+        }
+
+        dropZone.addEventListener('click', () => fileInput.click())
+        dropZone.addEventListener('dragover', (e) => e.preventDefault())
+        dropZone.addEventListener('drop', async (e) => {
+            e.preventDefault()
+            const file = e.dataTransfer.files[0]
+            if (file) await handleFile(file)
+        })
+        fileInput.addEventListener('change', async () => {
+            const file = fileInput.files[0]
+            if (file) await handleFile(file)
+        })
+
+        async function handleFile(file) {
+            const img = new Image()
+            img.src = URL.createObjectURL(file)
+            await img.decode()
+
+            const w = img.naturalWidth || img.width
+            const h = img.naturalHeight || img.height
+            const pixels = sampleImage(img, w, h)
+            const quantized = quantizePixels(pixels, 128)
+            const seeds = extractSeedColors(quantized, 1)
+            const seedArgb = seeds[0]
+            const seedHct = DislikeAnalyzer.fixIfDisliked(Hct.fromInt(seedArgb))
+
+            const scheme = new DynamicScheme({
+                sourceColorHct: seedHct,
+                variant: Variant.TONAL_SPOT,
+                isDark: false,
+                contrastLevel: 0.0,
+                specVersion: '2025',
+                platform: 'phone'
+            })
+
+            const css = compileCssTheme(scheme)
+            let styleTag = document.getElementById('dynamic-demo-theme')
+            if (!styleTag) {
+                styleTag = document.createElement('style')
+                styleTag.id = 'dynamic-demo-theme'
+                document.head.appendChild(styleTag)
+            }
+            styleTag.textContent = css
+
+            const primaryArgb = scheme.colors.primary().getArgb(scheme)
+            const seedHex = hexFromArgb(seedHct.toInt())
+            const primaryHex = hexFromArgb(primaryArgb)
+
+            seedHexEl.textContent = seedHex
+            seedSwatch.style.background = seedHex
+            primaryHexEl.textContent = primaryHex
+            primarySwatch.style.background = primaryHex
+            cssOutput.textContent = css.slice(0, 1600)
+
+            const ratio = Contrast.ratioOfTones(seedHct.tone, 50).toFixed(2)
+            console.log('contrast ratio vs T50:', ratio)
+        }
+    </script>
+</body>
+</html>

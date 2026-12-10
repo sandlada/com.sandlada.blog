@@ -6,7 +6,7 @@ import ArticleCard from "../modules/article/ArticleCard.astro";
 import TheLatestArticleShow from "../modules/article/TheLatestArticleShow.astro";
 import NavigationBar from "../components/navigation/NavigationBar.astro";
 import NavigationRail from "../components/navigation/NavigationRail.astro";
-import PageMeta from "@sandlada/astro-page-meta/PageMeta.astro";
+import PageMeta from "@sandlada/astro-page-meta";
 import BlogIcon from "../../public/blog-icon.svg"
 import WebsiteCover from "../../public/website-cover.png"
 import NavigationablePageLayout from "../layouts/NavigationablePageLayout.astro";
@@ -39,6 +39,9 @@ const jsonLd = {
         title="Kai Orion's Blog"
         keywords="sandlada, kai-orion, blog, key-note"
         description="A blog focusing on front-end development and personal hobbies. Study notes, hobbies and interests!"
+        applicationName="Kai Orion's Blog"
+        ogSiteName="Kai Orion's Blog"
+        ogLocale="zh_TW"
         ogType="website"
         author="Kai Orion"
         url={canonicalUrl.href}
@@ -47,7 +50,7 @@ const jsonLd = {
         icon={BlogIcon}
         image={WebsiteCover}
         imageAlt="A website icon with the word Blog written in the center."
-    ></PageMeta>
+    />
 
     <NavigationablePageLayout slot="body">
         <NavigationBar slot="navigation-bar"></NavigationBar>
@@ -72,7 +75,7 @@ const jsonLd = {
 </RootHTMLLayout>
 
 <script>
-    import "@sandlada/mdc/build/components/icon-button/icon-button.js";
+    import "@sandlada/mdc/components/icon-button";
 </script>
 
 <style>

@@ -1,0 +1,3656 @@
+---
+id: "lit-3-lifecycle-architecture-and-reactive-scheduling"
+category: ["programming"]
+related: [
+    "native-web-components-lifecycle-deep-dive",
+    "lit-reactive-lifecycle-and-native-coordination",
+    "deep-dive-lit-3-decorators-runtime-and-microtasks"
+]
+references: [
+    { url: "https://lit.dev/docs/" },
+    { url: "https://lit.dev/docs/api/ReactiveElement/" },
+    { url: "https://lit.dev/docs/components/lifecycle/" },
+    { url: "https://html.spec.whatwg.org/multipage/custom-elements.html" }
+]
+order: 1
+
+meta:
+    title: "深入 Lit 3 響應式渲染管線與生命週期架構：原生 DOM 到異步調度狀態機的解構"
+    description: "深度剖析 Lit 3 內部 ReactiveElement 的異步調度狀態機。從原生 Custom Elements 規範切入，完整解構構造期屬性綁定與 Auto-Accessor 語義、requestUpdate/scheduleUpdate/performUpdate 微任務批處理管線、ReactiveController 切面鉤子與 Task API 競態消除、父子組件微任務交錯與 Slot 投影時序錯位，並提供 Error Boundary、滑動窗口熔斷器與強制同步佈局防禦的生產級容錯架構。"
+    author: "kai-orion"
+    keywords: [
+        "TypeScript",
+        "Web Components",
+        "Custom Elements",
+        "Lit",
+        "Lit3",
+        "Litjs",
+        "響應式渲染管線",
+        "生命週期架構",
+        "ReactiveController",
+        "AsyncDirective",
+        "Task API",
+        "微任務調度",
+        "Microtask",
+        "requestUpdate",
+        "updateComplete",
+        "Slot 投影",
+        "時序競態",
+        "Error Boundary",
+        "前端架構"
+    ]
+    publishedAt: 2026-8-22
+    createdAt: 2026-8-22
+    updatedAt: 2026-8-22
+    language: "zh_Hant"
+
+hasOverview: true
+overview: |
+    本文是一篇針對 Lit 3 內核機制的深度長文，完整解構 ReactiveElement 異步調度狀態機的五大架構支柱。
+    第一支柱剖析原生 Custom Elements 構造約束與 TC39 `accessor` 語法對響應式屬性訪問器的綁定，以及構造期內的 `requestUpdate` 門禁降級行為。
+    第二支柱拆解單組件響應式更新管線，從 `requestUpdate` 的 `hasChanged` 變更過濾到 `scheduleUpdate` 的 `Promise.resolve().then()` 微任務排期，再到 `performUpdate` 中 `shouldUpdate` → `willUpdate` → `update` → `render` → `updated` 的嚴格執行拓撲，並深入 `firstUpdated` 的 DOM 查詢時序與 `updated` 的 PropertyValues 快照消費模式。
+    第三支柱透視切面邏輯擴展，包含 `ReactiveController` 的 `hostConnected`/`hostUpdate`/`hostUpdated` 環繞鉤子、動態註冊補償機制、`@lit/task` 的四態有限狀態機與自動競態消除，以及 `AsyncDirective.setValue` 的靶向 DOM 突變原理。
+    第四支柱研究組件樹拓撲中的微任務級聯效應與 Slot 投影雙軌時序，包括 HTML 靜態解析與 JS 動態插入兩條實例化路徑的子節點可見性差異，以及 `slotchange` 與 `ResizeObserver` 的聯合時序防禦。
+    第五支柱聚焦生產環境的可韌性設計，涵蓋滑動時間窗口熔斷器、`performUpdate` 的 `try...finally` 鎖復位架構、Error Boundary 自愈機制，以及避免多組件微任務並發下強制同步佈局的讀寫解耦策略。
+
+status:
+    isDraft: false
+    isVisible: true
+    isFeatured: true
+
+hasCover: true
+cover:
+    image: "lit-3-lifecycle-architecture-and-reactive-scheduling.cover.png"
+    alt: "淡紫藍漸層背景上以大型無襯線中文字排列『響應式渲染管線 & 生命週期架構 Lit3』封面字樣，右下角附 Lit3 標識"
+---
+# Lit 3 響應式渲染管線與生命週期架構：從原生 DOM 橋接到異步調度狀態機
+
+## 導言：解構 Lit 3 的響應式狀態機
+
+在現代前端工程生態中，聲明式視圖庫大多依賴虛擬 DOM（Virtual DOM）或編譯期響應式追蹤來管理視圖更新。然而，Lit 3 選擇了一條截然不同的路徑：**構建在瀏覽器原生標準之上，將 Custom Elements、Shadow DOM 與微任務事件循環（Event Loop）深度融合，構建了一套分散式、自治且具備極致性能的響應式調度體系**。
+
+很多開發者在從傳統框架遷移至 Lit 時，往往將其簡單地視為「帶有 HTML 模板標籤的 Web Components 包裝層」，進而在生產環境中遭遇一系列隱晦的架構陷阱：
+* 在 `connectedCallback` 中查詢 Light DOM 節點時遭遇未定義（`null`）指針異常；
+* 在父子組件嵌套時，誤以為子組件內部 DOM 會同步渲染完成，導致跨層級尋址失敗；
+* 在 `updated` 鉤子中回寫狀態引發微任務隊列耗盡與瀏覽器線程卡死；
+* 因忽視 Slot 虛擬投影的時序盲區而導致佈局幾何計算失準。
+
+這些問題的根源，在於未能將 Lit 的生命週期視為一個**嚴密的底層異步狀態機**。
+
+Lit 的核心價值在於其基類 `ReactiveElement`。它不依賴全樹遞歸比對，而是將每個自定義元素抽象為擁有獨立調度時鐘的狀態單元。
+
+本文將帶領讀者穿透官方文檔的表面 API，從小切口深入內核，完整解構 Lit 3 生命週期的五大核心架構支柱：
+1. 宿主橋接與構造實例化：揭示原生 Custom Elements 規範與響應式訪問器的底層對齊機制；
+2. 單組件響應式更新管線：剖析微任務批處理、狀態派生與槽位差量更新的狀態機流轉；
+3. 切面邏輯與異步數據流：詳解 `ReactiveController` 動態補償與 `AsyncDirective` 靶向 DOM 突變原理；
+4. 組件樹拓撲與 Slot 時序：釐清父子微任務交錯與雙軌 DOM 投影的幾何錯位；
+5. 調度異常恢復與極限調優：掌握熔斷器設計、更新鎖復位與幀對齊流控的生產防禦體系。
+
+## 宿主橋接與構造實例
+
+### 構造期屬性綁定與生命週期觸發入口
+
+在 Web Components 的原生規範中，自定義元素（Custom Elements）的實例化是由瀏覽器引擎底層的 `HTMLElement` 構造函數驅動的。Lit 3 構建在原生標準之上，其基類繼承鏈為 `HTMLElement -> ReactiveElement -> LitElement`。
+
+組件在構造期（Construction Phase）的核心任務，是完成響應式屬性訪問器（Reactive Accessors）的掛載、內部狀態存儲結構的初始化，以及建立與原生 DOM 規範嚴格對齊的約束邊界。
+
+#### 1. 原生構造約束與實例化執行鏈條
+
+Custom Elements v1 規範對 `constructor()` 施加了極其嚴苛的底層約束。違反這些約束會直接導致瀏覽器拋出 `DOMException`（如 `InvalidModificationError` 或 `NotSupportedError`）：
+
+* 必須在函數體首行調用 `super()`，完成原型鏈與原生 C++ 內部槽（Internal Slots）的綁定。
+* 構造函數內部禁止檢查、讀取或修改自身節點的屬性（Attributes）或子節點（Children）。
+* 禁止在構造期向自身或外部 DOM 樹追加或移除任何 DOM 節點。
+* 禁止在構造期調用觸發 DOM 渲染的外部副作用。
+
+Lit 的 `ReactiveElement` 在此基礎上劃定了構造期的邊界職責：它只負責純 JavaScript 內存數據結構的初始化，絕不提前觸發任何 DOM 讀寫操作。
+
+構造期內部執行時序如下：
+
+1. 原型初始化階段（靜態期已完成）：解析類靜態屬性 `static properties` 或裝飾器元數據，在類原型（Prototype）上定義對應屬性的 Getter/Setter。
+2. 原生基類調用：執行 `super()`，瀏覽器分配底層 DOM 節點內部槽。
+3. 實例存儲結構初始化：`ReactiveElement` 初始化內部屬性存儲映射（私有符號表）、變更收集隊列與生命週期狀態標誌位。
+4. 類字段賦值（Class Field Evaluation）：執行開發者定義的實例屬性默認值賦值。
+5. 自定義構造邏輯：執行開發者在 `constructor()` 中寫入的代碼。
+
+#### 2. 響應式屬性訪問器的注入機制與 TC39 語義衝突
+
+Lit 的核心更新循環依賴於對屬性賦值操作的攔截。這意味著每個聲明為 `@property()` 或 `@state()` 的字段，都必須由自定義的 Getter/Setter（即響應式訪問器）接管。
+
+##### 屬性訪問器的原型注入
+
+當一個類聲明了響應式屬性時，Lit 會在原型鏈構建時執行類似以下邏輯的操作：
+
+```typescript
+// Lit 內部對屬性訪問器的代理原理示意
+function createPropertyAccessor(
+  proto: typeof ReactiveElement.prototype,
+  name: PropertyKey,
+  options: PropertyDeclaration
+) {
+  const key = typeof name === 'symbol' ? name : `__${String(name)}`;
+
+  Object.defineProperty(proto, name, {
+    get(this: ReactiveElement) {
+      // 從內部存儲讀取數據
+      return (this as unknown as Record<PropertyKey, unknown>)[key];
+    },
+    set(this: ReactiveElement, value: unknown) {
+      const oldValue = (this as unknown as Record<PropertyKey, unknown>)[key];
+      // 寫入底層私有字段
+      (this as unknown as Record<PropertyKey, unknown>)[key] = value;
+      // 派發響應式更新信號
+      this.requestUpdate(name, oldValue, options);
+    },
+    configurable: true,
+    enumerable: true,
+  });
+}
+```
+
+##### TypeScript 的 `[[Define]]` 與 `[[Set]]` 語義陷阱
+
+在現代 TypeScript 與 ECMAScript 規範中，類字段的初始化採用標準的 `[[Define]]` 語義（即通過 `Object.defineProperty` 寫入實例）。若編譯器配置或代碼寫法不當，實例初始化過程會直接覆蓋原型上預設的 Getter/Setter，導致響應式系統徹底失效。
+
+| 編譯配置與寫法                              | 執行語義       | 對 Lit 響應式訪問器的影響                                                            |
+| :------------------------------------------ | :------------- | :----------------------------------------------------------------------------------- |
+| `target >= ES2022` 且未聲明 `accessor`      | `[[Define]]`   | 災難性覆蓋：實例上的自持屬性覆蓋原型的 Getter/Setter，賦值不再觸發 `requestUpdate`。 |
+| `useDefineForClassFields: false` (舊版 TS)  | `[[Set]]`      | 正常觸發：賦值操作轉發至原型的 Setter，但偏離 ECMAScript 標準規範。                  |
+| TypeScript 5.x TC39 Stage 3 `accessor` 語法 | 自動生成訪問器 | 標準推薦：生成符合標準的 Auto-Accessor，與 Lit 3 的 `@property()` 裝飾器原生協同。   |
+
+在 TypeScript 5+ 與 Lit 3 中，推薦使用標準的 Auto-Accessor 語法，以徹底規避實例字段遮蔽原型訪問器的問題：
+
+```typescript
+import { LitElement, html } from 'lit';
+import { property, state } from 'lit/decorators.js';
+
+export class UserProfileElement extends LitElement {
+  // 正確實踐：使用 TC39 標準 Auto-Accessor 語法
+  // 保持 [[Define]] 兼容性的同時，保留響應式攔截能力
+  @property({ type: String })
+  accessor userName: string = 'Anonymous';
+
+  @state()
+  accessor retryCount: number = 0;
+
+  constructor() {
+    super();
+    // 此處賦值會正確觸發 Setter，但不會引發過早的微任務調度
+    this.userName = 'Initial User';
+  }
+}
+```
+
+#### 3. 構造期狀態突變與更新調度門禁
+
+在組件的 `constructor()` 執行期間，開發者往往會對響應式屬性賦予初始值。如果每次賦值都觸發一次異步渲染調度（`requestUpdate`），將會引發無意義的微任務堆疊甚至運行時錯誤。
+
+Lit 通過內部狀態機標誌位構建了嚴密的門禁機制（Update Gate），確保構造期內的狀態變更只記錄數據，不觸發調度管線。
+
+##### 核心狀態標誌位控制
+
+`ReactiveElement` 內部維護了多個關鍵狀態標誌位，用於精確判定當前所處的生命週期階段：
+
+* `hasConnected`：組件是否已經至少執行過一次 `connectedCallback`。
+* `isUpdatePending`：當前是否已經在事件循環的微任務隊列中註冊了異步更新。
+* `_changedProperties`：記錄自上次渲染以來發生變更的屬性鍵及其舊值（`Map<PropertyKey, unknown>`）。
+
+##### 構造期的 `requestUpdate` 降級行為
+
+當在 `constructor()` 中調用 `this.someProp = 'value'` 時，內部的執行路徑如下：
+
+```typescript
+// ReactiveElement 內部 requestUpdate 的邏輯收斂
+requestUpdate(
+  name?: PropertyKey,
+  oldValue?: unknown,
+  options?: PropertyDeclaration
+): Promise<boolean> {
+  if (name !== undefined) {
+    const hasChanged = options?.hasChanged ?? defaultHasChanged;
+    // 檢查值是否確實改變
+    if (!hasChanged(this[name], oldValue)) {
+      return this.updateComplete;
+    }
+    // 將變更存入快照 Map
+    if (!this._changedProperties.has(name)) {
+      this._changedProperties.set(name, oldValue);
+    }
+  }
+
+  // 門禁核心判斷：
+  // 若組件尚未掛載到 DOM (hasConnected === false)
+  // 則只收集變更，終止向微任務隊列註冊 performUpdate
+  if (!this.hasConnected) {
+    return this.updateComplete;
+  }
+
+  // 若已連接且未在調度中，才推進微任務
+  if (!this.isUpdatePending) {
+    this.isUpdatePending = true;
+    this.scheduleUpdate();
+  }
+
+  return this.updateComplete;
+}
+```
+
+這套機制的工程價值在於：
+無論在構造函數中對響應式屬性進行多少次修改，Lit 都只會將最終的屬性狀態記錄在 `_changedProperties` 中，更新調度（`scheduleUpdate`）會被完全阻斷，直到組件被瀏覽器正式插入 DOM 並觸發 `connectedCallback`。
+
+#### 4. 構造期架構反模式與防禦設計
+
+在構造期編寫邏輯時，必須嚴格區分純內存操作與 DOM/環境依賴操作。以下列出常見的反模式及其在底層引發的故障機制：
+
+##### 反模式一：在構造器中讀取或操作 DOM 節點
+
+```typescript
+// 錯誤示範
+export class BrokenElement extends LitElement {
+  constructor() {
+    super();
+    // 運行時異常：此時 ShadowRoot 尚未創建，且違反 Custom Elements 構造約束
+    this.shadowRoot?.querySelector('#container');
+    this.setAttribute('role', 'button'); // 違反規範：構造期禁止寫入 Attribute
+  }
+}
+
+// 正確架構
+export class CorrectElement extends LitElement {
+  override connectedCallback() {
+    super.connectedCallback();
+    // 原生屬性反射或 DOM 查詢應推遲至掛載後或首次渲染完成後
+    if (!this.hasAttribute('role')) {
+      this.setAttribute('role', 'button');
+    }
+  }
+}
+```
+
+##### 反模式二：在構造期註冊全域事件監聽而未考慮實例未掛載狀態
+
+在大型前端架構中，如果在構造器中直接向 `window` 或外部 EventBus 註冊監聽器，若組件僅被 `document.createElement` 創建而從未掛載至 DOM，該實例將永遠無法被垃圾回收（GC），直接引發內存洩漏。
+
+構造期的職責應被嚴格限制在：
+1. 定義實例級私有變量。
+2. 注入依賴項與響應式控制器（Reactive Controllers）的實例化註冊。
+3. 設置各響應式屬性的底層默認值。
+
+所有涉及宿主外部環境交互、DOM 屬性同步及微任務依賴的邏輯，均應交由掛載階段的生命週期入口處理。
+
+### 靜態樣式注入與 Adopted StyleSheets 構建時序
+
+在 Web Components 的 Shadow DOM 隔離體系中，樣式隔離雖然保證了組件內部的封裝性，但若缺乏高效的共享機制，成千上萬個組件實例將重複解析並持有獨立的樣式 DOM 節點，導致顯著的內存開銷與解析延遲。
+
+Lit 3 通過原生的可構造樣式表（Constructable StyleSheets）規範與 `adoptedStyleSheets` 機制，在組件的構造與渲染根（Render Root）創建階段實現了樣式表的單例化共享與零成本注入。
+
+#### 1. 樣式聲明的單例化構建時機
+
+Lit 中的樣式通過 `static styles` 靜態屬性進行聲明。其生命週期完全獨立於組件實例的生命週期，屬於類定義期（Class Evaluation Phase）的單次計算操作：
+
+```typescript
+import { LitElement, html, css, CSSResultGroup } from 'lit';
+
+export class BaseButton extends LitElement {
+  // 類加載時執行一次，生成 CSSResult 單例
+  static override styles: CSSResultGroup = css`
+    :host {
+      display: inline-flex;
+      align-items: center;
+    }
+  `;
+}
+```
+
+當 JavaScript 引擎解析類聲明時，`css` 標籤模板字面量會創建一個 `CSSResult` 實例。Lit 內部會將該類及其父類的所有靜態樣式收集並進行扁平化處理（Flattening），為每個不同的 `CSSResult` 構建唯一的原生 `CSSStyleSheet` 實例。
+
+此機制的關鍵特徵在於：無論後續在頁面中實例化多少個 `<base-button>`，底層的 CSS 規則解析（CSS Parsing）僅在內存中執行一次。
+
+#### 2. 樣式注入與 createRenderRoot 的執行時序
+
+樣式表的實際掛載時機發生在組件生命週期的初始化渲染根階段，即 `createRenderRoot()` 被調用時。
+
+樣式注入的時序鏈條如下：
+
+1. 實例觸發首次渲染流程：在構造函數或首次連接時，調用 `this.createRenderRoot()`。
+2. 創建 Shadow DOM：默認調用 `this.attachShadow({ mode: 'open' })`，返回 `ShadowRoot` 實例。
+3. 執行樣式掛載 `adoptStyles()`：`ReactiveElement` 獲取預先編譯好的 `CSSStyleSheet` 實例數組。
+4. 寫入內部槽：直接將樣式表數組賦值給 `shadowRoot.adoptedStyleSheets`。
+
+##### 現代瀏覽器原生注入與降級方案對比
+
+| 特性維度         | Constructable StyleSheets（現代標準）       | 傳統 `<style>` 標籤注入（降級模式）            |
+| :--------------- | :------------------------------------------ | :--------------------------------------------- |
+| **注入路徑**     | 賦值給 `shadowRoot.adoptedStyleSheets`      | 動態創建 `<style>` 元素並 `appendChild`        |
+| **內存佔用**     | 共享引用：10,000 個實例共享 1 份內存對象    | 拷貝膨脹：10,000 個實例生成 10,000 個 DOM 節點 |
+| **解析開銷**     | 僅在類初始化時解析 1 次                     | 每個實例插入 DOM 時均需重新解析 CSS            |
+| **動態修改能力** | 通過 `sheet.replaceSync()` 實現全實例熱更新 | 需逐個節點遍歷修改 textContent                 |
+
+在支持現代規範的環境中，注入流程完全避開了 DOM 樹的變更（Mutation），僅為 V8/Blink 底層的渲染對象添加指針引用。
+
+#### 3. 繼承鏈扁平化與動態樣式防禦
+
+在架構設計層面，子類繼承父類樣式時，Lit 允許使用數組組合多個樣式片段：
+
+```typescript
+export class PrimaryButton extends BaseButton {
+  static override styles: CSSResultGroup = [
+    BaseButton.styles,
+    css`
+      :host {
+        background-color: var(--primary-color, #0066ff);
+        color: #ffffff;
+      }
+    `
+  ];
+}
+```
+
+Lit 在處理多維數組時，會在樣式初次適配時進行深度遞歸展開並執行去重，確保注入到 `adoptedStyleSheets` 中的樣式表引用唯一且順序固定。
+
+##### 生命週期中的動態樣式反模式
+
+開發者應嚴格避免在 `render()` 函數中通過動態生成 `<style>` 標籤來響應狀態變更：
+
+* 錯誤實踐：在 `render()` 中返回帶有插值的 `<style>.box { color: ${this.color}; }</style>`。這會導致每次屬性更新時，瀏覽器都必須銷毀並重新解析該樣式標籤，破壞樣式緩存並引發嚴重的佈局抖動（Layout Thrashing）。
+* 正確架構：靜態樣式固定聲明在 `static styles` 中，動態變更一律通過修改宿主節點的 CSS 自定義屬性（CSS Custom Properties）或切換 HTML 屬性/Class 驅動樣式重算。
+
+### 原生屬性反序列化與 hasChanged 變更過濾鏈條
+
+Web Components 原生標準中的 Attribute 僅支持純文本字符串，而組件內部的 Property 則承載了豐富的 JavaScript 運行時類型（如對象、數組、布爾值或自定義實例）。
+
+Lit 3 在底層通過靜態元數據映射、類型轉換器（Converter）與變更判定門禁（`hasChanged`），構建了一條高效且防禦嚴密的原生屬性（Attribute）到響應式屬性（Property）的反序列化流水線。
+
+#### 1. 原生屬性監聽與靜態映射表生成
+
+當一個組件類被定義時，Lit 會掃描所有的響應式屬性聲明，並在類靜態級別完成兩件事：
+
+* 動態生成原生 `static get observedAttributes()` 數組：將所有聲明了關聯 Attribute 的 Property 轉換為小寫/短橫線命名（kebab-case）並註冊給瀏覽器底層。
+* 構建雙向映射字典（`_attributeToPropertyMap`）：在實例接收到瀏覽器的原生 `attributeChangedCallback` 回調時，以 $O(1)$ 的複雜度完成屬性名到屬性鍵的尋址。
+
+當外部 DOM 通過 HTML 解析或 `element.setAttribute()` 修改屬性時，觸發原生入口：
+
+```typescript
+// 瀏覽器底層觸發入口
+override attributeChangedCallback(
+  name: string,
+  old: string | null,
+  value: string | null
+): void {
+  this._attributeToProperty(name, value);
+}
+```
+
+#### 2. 反序列化管線與類型轉換器
+
+在 `_attributeToProperty` 內部，字符串值需經過反序列化轉換為目標類型。Lit 提供了一套內置的類型轉換策略，同時支持通過 `converter` 配置自定義解析邏輯。
+
+##### 內置轉換器行為矩陣
+
+| 聲明類型 (`type`)  | Attribute 輸入值            | 轉換後 Property 值 | 底層解析邏輯         |
+| :----------------- | :-------------------------- | :----------------- | :------------------- |
+| `String`           | `"hello"` / `null`          | `"hello"` / `null` | 保持原生字符串或空值 |
+| `Number`           | `"42"` / `"invalid"`        | `42` / `NaN`       | `Number(value)`      |
+| `Boolean`          | `""` (存在) / `null` (缺失) | `true` / `false`   | `value !== null`     |
+| `Array` / `Object` | `'{"id": 1}'`               | `{ id: 1 }`        | `JSON.parse(value)`  |
+
+##### 自定義轉換器封裝
+
+對於複雜數據結構，默認的 `JSON.parse` 缺乏類型容錯機制，且在解析失敗時會直接拋出異常。生產環境中通常注入自定義的 `ComplexAttributeConverter`：
+
+```typescript
+import { ComplexAttributeConverter, PropertyDeclaration } from 'lit';
+
+export const safeJsonConverter = <T>(fallback: T): ComplexAttributeConverter<T> => ({
+  fromAttribute(value: string | null): T {
+    if (value === null) return fallback;
+    try {
+      return JSON.parse(value) as T;
+    } catch {
+      return fallback;
+    }
+  },
+  toAttribute(value: T): string | null {
+    if (value === null || value === undefined) return null;
+    return JSON.stringify(value);
+  }
+});
+```
+
+#### 3. hasChanged 變更過濾與調度阻斷
+
+反序列化完成後，新值並不會直接觸發更新管線。Lit 引入了 `hasChanged` 門禁函數，用於比對新值與當前內部持有的舊值是否具備實質性差異。
+
+##### 默認比對策略（notIdentical）
+
+Lit 默認的 `hasChanged` 實現解決了 JavaScript 原生全等運算符在處理 `NaN` 時的缺陷：
+
+```typescript
+// Lit 默認的 notIdentical 比較算法
+export const notIdentical = (value: unknown, old: unknown): boolean =>
+  value !== old && (value === value || old === old);
+```
+
+若新舊值均為 `NaN`，`notIdentical` 返回 `false`，從而在入口處阻斷無意義的更新。
+
+##### 自定義比對守衛
+
+對於對象、數組或不可變數據結構（Immutable Data），由於對象指針可能未變但內部字段已修改，或者新舊引用不同但數據內容完全一致，開發者可覆寫 `hasChanged` 以優化調度性能：
+
+```typescript
+import { LitElement, property } from 'lit';
+
+interface QueryFilter {
+  pageIndex: number;
+  pageSize: number;
+  keyword: string;
+}
+
+export class DataTable extends LitElement {
+  @property({
+    type: Object,
+    hasChanged(newVal: QueryFilter, oldVal: QueryFilter): boolean {
+      if (!oldVal || !newVal) return newVal !== oldVal;
+      // 深度比對關鍵字段，避免無效重繪
+      return (
+        newVal.pageIndex !== oldVal.pageIndex ||
+        newVal.pageSize !== oldVal.pageSize ||
+        newVal.keyword !== oldVal.keyword
+      );
+    }
+  })
+  accessor filter: QueryFilter = { pageIndex: 1, pageSize: 20, keyword: '' };
+}
+```
+
+若 `hasChanged` 返回 `false`，調用鏈路立即在此終止，不會調用 `requestUpdate`，亦不會將該屬性記入 `_changedProperties` 快照中。
+
+#### 4. 屬性反射反饋環路阻斷機制
+
+當一個屬性配置了 `reflect: true` 時，Property 的修改會觸發 Attribute 的同步寫入（`setAttribute`），而 `setAttribute` 又會被瀏覽器捕獲並回調 `attributeChangedCallback`，天然存在形成遞歸死循環（Ping-Pong Loop）的風險。
+
+Lit 通過以下執行鏈條徹底阻斷了反饋環路：
+
+1. 狀態修改：開發者修改 `this.theme = 'dark'`。
+2. 更新執行：微任務執行 `performUpdate`，在渲染階段檢測到 `reflect: true`，調用原生 `this.setAttribute('theme', 'dark')`。
+3. 瀏覽器回調：原生 `attributeChangedCallback` 被觸發，傳入 `value = "dark"`。
+4. 反序列化：調用 `fromAttribute("dark")`，解析出值 `"dark"`。
+5. 門禁攔截：調用 `hasChanged("dark", this.theme)`。此時 `this.theme` 已經是 `"dark"`，比對結果為 `false`。
+6. 鏈路終止：反序列化流程直接退出，更新請求被丟棄，遞歸環路安全閉環。
+
+### 組件斷開連接狀態暫掛與重掛載重放機制
+
+在現代前端架構中，DOM 節點的生命週期並非簡單的「創建 $\rightarrow$ 銷毀」單向過程。在標籤頁緩存（Keep-Alive）、虛擬列表（Virtual Scrolling）以及節點重排（DOM Reparenting，如調用 `parent.appendChild(existingChild)`）等場景下，自定義元素會頻繁經歷「移出 DOM 樹 $\rightarrow$ 處於游離態 $\rightarrow$ 重新插入 DOM 樹」的狀態流轉。
+
+Lit 3 在底層構建了一套嚴密的狀態暫掛（State Suspension）與重放（Replay）機制，確保組件在游離態下既不會引發多餘的無效渲染，又能在重掛載時完整、無損且批量地恢復其響應式狀態。
+
+#### 1. DOM 節點漂移與生命週期時序
+
+當瀏覽器執行節點移動操作時，原生 Custom Elements 規範會嚴格按順序同步觸發 `disconnectedCallback` 與 `connectedCallback`。
+
+若在此瞬態過程中，或是組件長期處於游離態時發生了屬性變更，Lit 的底層響應式狀態機會經歷如下階段的轉換：
+
+```typescript
+// 節點重排操作示例
+const containerA = document.querySelector('#container-a')!;
+const containerB = document.querySelector('#container-b')!;
+const myElement = containerA.querySelector('my-element')!;
+
+// 瀏覽器底層操作：先從 containerA 移除，再追加到 containerB
+// 觸發時序：
+// 1. myElement.disconnectedCallback()
+// 2. myElement.connectedCallback()
+containerB.appendChild(myElement);
+```
+
+在此過程中，組件實例始終駐留在 JavaScript 堆內存中，但其與 DOM 渲染樹的關聯發生了中斷與重建。
+
+#### 2. 斷開時態的狀態暫掛機制
+
+當組件脫離 DOM（`this.isConnected === false`）時，Lit 內部會對生命週期管線實施「降頻與門禁攔截」，具體表現在三個核心層面：
+
+##### 變更集合的安全累積
+
+在游離態期間，外部代碼對組件響應式屬性的修改（如 `element.active = true`）依然會正常觸發屬性 Setter。Setter 會調用 `requestUpdate(name, oldValue)`，並將變更記錄寫入 `_changedProperties` Map。
+
+##### 微任務調度攔截
+
+在標準掛載狀態下，`requestUpdate` 會調用 `scheduleUpdate()` 向微任務隊列註冊 `performUpdate()`。但在斷開狀態下，`ReactiveElement` 的門禁邏輯會直接返回，徹底阻斷異步渲染任務的提交。這保證了游離態組件不會消耗渲染主線程的算力。
+
+##### 狀態轉換矩陣
+
+| 實例所處狀態                       | 屬性賦值操作     | `_changedProperties` 行為 | 微任務調度 (`scheduleUpdate`) | 渲染管線執行 (`performUpdate`) |
+| :--------------------------------- | :--------------- | :------------------------ | :---------------------------- | :----------------------------- |
+| **已掛載** (`isConnected: true`)   | 觸發 Setter      | 記錄舊值與新值            | 立即註冊微任務                | 微任務中執行 DOM 差量更新      |
+| **游離態** (`isConnected: false`)  | 觸發 Setter      | 記錄舊值，持續累積        | **完全阻斷（攔截）**          | **暫掛（不執行）**             |
+| **重新掛載** (`isConnected: true`) | 無（由掛載觸發） | 保留累積的完整變更快照    | 重新啟動微任務隊列            | 批量消化所有暫掛變更並渲染     |
+
+#### 3. 重掛載重放管線的執行拓撲
+
+當組件重新調用 `connectedCallback` 接入 DOM 樹時，Lit 會啟動狀態重放管線。
+
+重掛載時的精確執行步驟如下：
+
+1. 宿主狀態確認：瀏覽器將原生 `this.isConnected` 置為 `true`。
+2. 基類鉤子激活：調用 `super.connectedCallback()`，`ReactiveElement` 將內部狀態標誌 `_hasConnected` 確認為已就緒。
+3. 切面控制器重連：遍歷所有註冊的 `ReactiveController`，依次觸發其 `hostConnected()` 生命週期鉤子，恢復外部訂閱或監聽器。
+4. 暫掛變更檢查：檢查內部 `_changedProperties` 集合的大小，以及 `_hasRequestedUpdate` 標誌。
+5. 觸發調度重放：若在游離期間累積了屬性變更，或者在斷開連接前有未完成的更新請求，立即調用 `this.requestUpdate()` 激活 `scheduleUpdate()`。
+6. 微任務統一清空：在下一個微任務 Tick 中，執行 `performUpdate()`，將斷開期間發生的多次屬性變更合並為單次 DOM 差量更新。
+
+```typescript
+// ReactiveElement 內部 connectedCallback 核心邏輯架構示意
+override connectedCallback() {
+  super.connectedCallback();
+
+  // 1. 喚醒所有 ReactiveController
+  this._controllers?.forEach((c) => c.hostConnected?.());
+
+  // 2. 渲染根首次初始化防禦（僅在首次連接時執行）
+  if (!this.hasUpdated) {
+    this.createRenderRoot();
+    this.adoptStyles();
+  }
+
+  // 3. 狀態重放核心：檢查游離期間是否有暫掛更新
+  if (this._enableUpdating) {
+    // 若在游離態期間有屬性變動，_changedProperties 不為空，重新推進調度
+    if (this._changedProperties.size > 0 || this._hasRequestedUpdate) {
+      this.isUpdatePending = true;
+      this.scheduleUpdate();
+    }
+  }
+}
+```
+
+#### 4. updateComplete 異步鎖在暫掛期的行為約束
+
+`element.updateComplete` 返回一個 Promise，用於指示組件是否已經完成了當前所有響應式屬性變更所引發的 DOM 渲染。
+
+在組件處於斷開狀態時，`updateComplete` 的解析邏輯具備特定的防禦特徵：
+
+* 異步掛起：如果在組件處於游離態時調用 `await element.updateComplete`，該 Promise 將**不會**立即 Resolve。它會維持在 Pending 狀態，直到組件被重新插入 DOM 且完整的渲染管線執行完畢。
+* 狀態收斂：如果在斷開期間連續修改了三次屬性，`updateComplete` 始終指向最終那次批量更新完成的 Promise，保證調用方在 `await` 結束後獲取到的是完全同步至 DOM 的穩定狀態。
+
+#### 5. 生產環境狀態重放實戰與邊界防禦
+
+在實現可復用組件時，必須嚴格區分「內存級狀態」與「DOM 依賴性副作用」，防止重掛載時發生時序錯亂。
+
+##### 錯誤實踐：在斷開期間或未重放完成時強制讀取 DOM
+
+```typescript
+export class BadReparentingElement extends LitElement {
+  @property({ type: String })
+  accessor titleText = '';
+
+  override disconnectedCallback() {
+    super.disconnectedCallback();
+    // 錯誤：在斷開時執行依賴 DOM 的清理操作，可能因節點已被移除而拋出異常
+    this.renderRoot.querySelector('.title-node')!.classList.remove('active');
+  }
+}
+```
+
+##### 正確架構：基於 Controller 與生命週期解耦狀態與環境
+
+```typescript
+import { LitElement, html, property, PropertyValues } from 'lit';
+
+export class TabPanelElement extends LitElement {
+  @property({ type: Number })
+  accessor scrollPosition = 0;
+
+  // 游離態時安全接收屬性變更
+  @property({ type: Boolean })
+  accessor isSelected = false;
+
+  private _scrollContainer: HTMLElement | null = null;
+
+  override firstUpdated() {
+    this._scrollContainer = this.renderRoot.querySelector('.scroll-viewport');
+  }
+
+  override updated(changedProperties: PropertyValues<this>) {
+    super.updated(changedProperties);
+
+    // 重掛載並完成 DOM 渲染後，安全重放滾動位置
+    if (changedProperties.has('scrollPosition') && this._scrollContainer) {
+      this._scrollContainer.scrollTop = this.scrollPosition;
+    }
+  }
+
+  override disconnectedCallback() {
+    // 1. 斷開時保存運行時 DOM 狀態至內存屬性中
+    if (this._scrollContainer) {
+      this.scrollPosition = this._scrollContainer.scrollTop;
+    }
+    // 2. 執行基類斷開流程，進入暫掛狀態
+    super.disconnectedCallback();
+  }
+
+  override render() {
+    return html`
+      <div class="scroll-viewport">
+        <slot></slot>
+      </div>
+    `;
+  }
+}
+```
+
+在此架構中：
+* 組件在脫離 DOM 的瞬間，將 DOM 運行時數據（`scrollTop`）回寫至響應式屬性 `scrollPosition`。
+* 在游離期間，即使外部代碼進一步修改了 `scrollPosition`，更新亦會被安全暫掛在 `_changedProperties` 中。
+* 當節點重新掛載回 DOM 時，`connectedCallback` 觸發重放，`updated` 鉤子在 DOM 重新就緒後精準消費累積的變更，完成狀態的無縫同步。
+
+### 斷開連接與異步任務中止機制
+
+當組件從 DOM 樹中移除時，其內部若存在尚未完成的異步任務（如網絡請求 `fetch`、定時器 `setInterval`、WebSocket 訂閱或長耗時微任務），這些「懸垂任務」（Dangling Tasks）在異步回調落地後若嘗試修改組件狀態，將引發內存洩漏、控制台未捕獲異常以及非預期的狀態覆蓋。
+
+在 Lit 3 生命週期體系中，利用 `disconnectedCallback` 與標準 `AbortController` 建立聯動的中止機制，是阻斷非必要異步開銷的核心防禦手段。
+
+#### 1. 異步懸垂的運行時風險
+
+若未在組件脫離 DOM 時中止異步任務，典型故障鏈條如下：
+
+1. 任務派發：組件在 `connectedCallback` 或響應式更新中發起異步請求。
+2. 節點銷毀：用戶切換視圖，父級容器調用 `removeChild`，組件觸發 `disconnectedCallback`。
+3. 延遲響應：數秒後網絡請求完成，異步回調（Promise Resolution）被推入事件循環微任務隊列。
+4. 狀態污染：回調執行 `this.data = response`，在已斷開的組件上觸發 `requestUpdate`，不僅無端佔用內存，且可能引發不可預測的閉包持有問題。
+
+#### 2. AbortController 生命週期聯動模式
+
+標準的生命週期防禦架構是將 `AbortController` 的生命週期與組件的掛載狀態（Connection State）綁定：
+
+* 掛載期（`connectedCallback`）：實例化全新的 `AbortController`，將其 `signal` 分發至所有發起的異步任務中。
+* 卸載期（`disconnectedCallback`）：同步調用 `abortController.abort()`，向所有綁定了該信號的異步操作發送中斷信號，並釋放控制器引用。
+
+##### 斷開與中止執行清單
+
+1. 原生斷開信號觸發：瀏覽器調用 `element.disconnectedCallback()`。
+2. 中止異步管線：調用當前 `AbortController` 的 `abort()` 方法，立即終止底層網絡 I/O 或定時器。
+3. 清理外部訂閱：解綁全域事件監聽器與 EventBus 訂閱。
+4. 調用基類鉤子：執行 `super.disconnectedCallback()`，驅動各 `ReactiveController` 的 `hostDisconnected` 執行對應的內部清理。
+
+#### 3. 異步任務防禦架構實現
+
+以下展示在 Lit 組件中管理異步請求與定時任務的標準生產實踐：
+
+```typescript
+import { LitElement, html, property } from 'lit';
+
+export class AsyncDataLoader extends LitElement {
+  @property({ type: String })
+  accessor endpoint: string = '/api/metrics';
+
+  @property({ type: Object })
+  accessor payload: Record<string, unknown> | null = null;
+
+  // 生命週期關聯的 AbortController 實例
+  private _abortController: AbortController | null = null;
+
+  override connectedCallback() {
+    super.connectedCallback();
+    // 每次掛載建立獨立的 AbortController
+    this._abortController = new AbortController();
+    this._fetchRemoteData();
+  }
+
+  override disconnectedCallback() {
+    // 1. 同步發出中止信號，切斷在途的異步操作
+    if (this._abortController) {
+      this._abortController.abort();
+      this._abortController = null;
+    }
+
+    // 2. 執行基類斷開流程（通知 ReactiveController 等）
+    super.disconnectedCallback();
+  }
+
+  private async _fetchRemoteData() {
+    const signal = this._abortController?.signal;
+
+    try {
+      const response = await fetch(this.endpoint, { signal });
+      if (!response.ok) {
+        throw new Error(`HTTP Error: ${response.status}`);
+      }
+      const data = await response.json();
+
+      // 二次校驗：防禦極端情況下的時序錯位
+      if (this.isConnected) {
+        this.payload = data;
+      }
+    } catch (error: unknown) {
+      // 忽略因主動 abort 引發的 DOMException
+      if (error instanceof DOMException && error.name === 'AbortError') {
+        return;
+      }
+      // 處理常規業務異常
+      console.error('Failed to load remote data:', error);
+    }
+  }
+
+  override render() {
+    return html`
+      <div>${this.payload ? JSON.stringify(this.payload) : 'Loading...'}</div>
+    `;
+  }
+}
+```
+
+通過在 `disconnectedCallback` 中主動調用 `abort()` 並在異步落地點檢查 `this.isConnected`，組件能夠在複雜的 DOM 移動與快速銷毀場景下，確保異步線程的安全退出與內存的及時回收。
+
+222
+
+## 單組件響應式更新管線（內部狀態機的流轉）
+
+### 調度管線流程：requestUpdate、scheduleUpdate 與 performUpdate
+
+Lit 3 的核心響應式更新模型建立在「異步微任務批處理」（Asynchronous Microtask Batching）之上。當組件的多個響應式屬性在同一個同步執行棧中被連續修改時，Lit 不會立即觸發多次昂貴的 DOM 渲染，而是通過由 `requestUpdate`、`scheduleUpdate` 和 `performUpdate` 組成的調度三部曲，將狀態變更精確收斂為單次 DOM 差量更新。
+
+這套機制構成了 `ReactiveElement` 內部狀態機流轉的心臟。
+
+#### 1. 調度三部曲的職責劃分與流轉邊界
+
+調度管線將「變更檢測」、「任務調度」與「執行渲染」進行了嚴格的解耦：
+
+* `requestUpdate(name?, oldValue?, options?)`（入口門禁）：
+  負責變更有效性校驗（通過 `hasChanged`）、將變更前的值寫入 `_changedProperties` 快照字典，並判定當前是否需要推進調度。
+* `scheduleUpdate()`（調度器）：
+  負責異步排期。在當前事件循環的微任務隊列（Microtask Queue）中註冊執行回調，將更新狀態置為掛起，並構建 `updateComplete` 所依賴的 Promise 鏈條。
+* `performUpdate()`（執行器）：
+  在微任務 Tick 到達時同步執行。它負責清空狀態機標記、調用組件的生命週期渲染管線（`shouldUpdate` $\rightarrow$ `willUpdate` $\rightarrow$ `update` $\rightarrow$ `render` $\rightarrow$ `updated`），並最終 Resolve 更新 Promise。
+
+#### 2. 微任務批處理機制與狀態機轉換
+
+為了消除多屬性連續變更帶來的重繪抖動，Lit 利用微任務（Microtask）將所有同步屬性賦值操作進行合併。
+
+##### 狀態機流轉時序
+
+1. 初始空閒態：組件處於靜止狀態，`isUpdatePending === false`，`_changedProperties` 為空。
+2. 首次屬性突變（如 `this.propA = 1`）：
+   * 觸發 `propA` 的 Setter，調用 `requestUpdate('propA', 0)`。
+   * 記錄變更：`_changedProperties.set('propA', 0)`。
+   * 狀態翻轉：檢測到 `isUpdatePending === false`，調用 `scheduleUpdate()`，將 `isUpdatePending` 置為 `true`。
+   * 註冊微任務：向瀏覽器微任務隊列提交一個異步執行回調。
+3. 連續屬性突變（如在同一個代碼塊中緊接著執行 `this.propB = 2` 和 `this.propC = 3`）：
+   * 分別觸發 `propB` 和 `propC` 的 Setter，調用 `requestUpdate`。
+   * 記錄變更：`_changedProperties` 陸續追加 `propB` 與 `propC` 的舊值。
+   * 調度攔截：檢測到 `isUpdatePending === true`，直接返回現有的 `updateComplete` Promise，**不再向微任務隊列重複提交任務**。
+4. 微任務 Tick 觸發：
+   * 瀏覽器清空同步棧，微任務隊列開始執行 `performUpdate()`。
+   * `performUpdate()` 同步執行完整的渲染管線，一次性消費包含 `propA`, `propB`, `propC` 的 `_changedProperties` 集合。
+5. 狀態復位：更新完成，`isUpdatePending` 復位為 `false`，`_changedProperties` 被清空，`updateComplete` Promise 解析為 `true`。
+
+##### 批處理狀態轉換矩陣
+
+| 執行階段    | 操作代碼            | `isUpdatePending`            | `_changedProperties` 內容              | 微任務隊列動作              |
+| :---------- | :------------------ | :--------------------------- | :------------------------------------- | :-------------------------- |
+| 同步棧 T0   | `this.a = 'newA'`   | `false` $\rightarrow$ `true` | `Map { 'a' => 'oldA' }`                | **註冊 microtask**          |
+| 同步棧 T1   | `this.b = 'newB'`   | `true`                       | `Map { 'a' => 'oldA', 'b' => 'oldB' }` | 無動作（合併）              |
+| 同步棧 T2   | `this.a = 'finalA'` | `true`                       | `Map { 'a' => 'oldA', 'b' => 'oldB' }` | 無動作（舊值保持為 'oldA'） |
+| 微任務 Tick | `performUpdate()`   | `true` $\rightarrow$ `false` | 傳遞給生命週期消費後清空               | **執行渲染管線並 Resolve**  |
+
+#### 3. 調度管線核心源碼架構還原
+
+以下為 `ReactiveElement` 調度核心機制的架構級實現，展示了 Promise 鎖與微任務排期的協同方式：
+
+```typescript
+export class ReactiveElementCore extends HTMLElement {
+  // 記錄變更的屬性及其實例修改前的舊值
+  protected _changedProperties = new Map<PropertyKey, unknown>();
+
+  // 更新鎖標誌位
+  public isUpdatePending = false;
+  public hasUpdated = false;
+
+  // 外部可 await 的更新就緒 Promise
+  private _updatePromise!: Promise<boolean>;
+  private _updateResolver!: (value: boolean) => void;
+
+  constructor() {
+    super();
+    this._resetUpdatePromise();
+  }
+
+  private _resetUpdatePromise() {
+    this._updatePromise = new Promise((resolve) => {
+      this._updateResolver = resolve;
+    });
+  }
+
+  get updateComplete(): Promise<boolean> {
+    return this._updatePromise;
+  }
+
+  requestUpdate(name?: PropertyKey, oldValue?: unknown): Promise<boolean> {
+    let shouldSchedule = true;
+
+    if (name !== undefined) {
+      // 僅記錄最初始的舊值，避免同一個 Tick 內的連續覆蓋丟失初始基準
+      if (!this._changedProperties.has(name)) {
+        this._changedProperties.set(name, oldValue);
+      }
+    }
+
+    // 門禁校驗：若已在調度中，或尚未連接到 DOM，阻斷調度提交
+    if (this.isUpdatePending || !this.isConnected) {
+      shouldSchedule = false;
+    }
+
+    if (!this.isUpdatePending && shouldSchedule) {
+      this.isUpdatePending = true;
+      this.scheduleUpdate();
+    }
+
+    return this.updateComplete;
+  }
+
+  protected scheduleUpdate(): void | Promise<unknown> {
+    // 利用 Promise.resolve().then() 提交至微任務隊列
+    return Promise.resolve().then(() => {
+      this.performUpdate();
+    });
+  }
+
+  protected performUpdate(): void {
+    // 調度防禦：若未處於掛起狀態直接退出
+    if (!this.isUpdatePending) {
+      return;
+    }
+
+    const changedProps = this._changedProperties;
+    // 實例化新的變更集合快照傳入生命週期，防止渲染期間的再賦值污染當前批次
+    this._changedProperties = new Map();
+    this.isUpdatePending = false;
+
+    try {
+      // 依序執行組件內部生命週期（簡化示意）
+      // shouldUpdate -> willUpdate -> update -> render -> updated
+      this._processLifecycle(changedProps);
+      this.hasUpdated = true;
+    } finally {
+      // 無論渲染成功與否，必須解鎖並 Resolve 當前 Promise，防止外部 await 發生死鎖
+      const resolver = this._updateResolver;
+      this._resetUpdatePromise();
+      resolver(true);
+    }
+  }
+
+  private _processLifecycle(changedProps: Map<PropertyKey, unknown>) {
+    // 具體生命週期派發...
+  }
+}
+```
+
+#### 4. 自定義調度器擴展（幀預算與宏任務對齊）
+
+由於 Lit 將排期邏輯顯式封裝在 `scheduleUpdate()` 中，這為架構師提供了強大的介入能力。在高性能渲染場景（如高頻圖表重繪、巨量動態數據流）中，可通過覆寫 `scheduleUpdate()` 將調度策略從「微任務批處理」調整為「幀對齊調度」（`requestAnimationFrame`）或「優先級任務調度」（`scheduler.postTask`）。
+
+```typescript
+import { LitElement, html, property } from 'lit';
+
+export class HighFrequencyCanvas extends LitElement {
+  @property({ type: Number })
+  accessor dataPoint = 0;
+
+  private _rafId: number | null = null;
+
+  /**
+   * 覆寫 scheduleUpdate：將微任務調度升級為與屏幕刷新率對齊的 rAF 調度
+   * 避免高頻數據推送時微任務過載阻塞主線程輸入響應
+   */
+  override scheduleUpdate(): Promise<unknown> {
+    return new Promise((resolve) => {
+      if (this._rafId !== null) {
+        cancelAnimationFrame(this._rafId);
+      }
+
+      this._rafId = requestAnimationFrame(() => {
+        this._rafId = null;
+        // 同步觸發 Lit 渲染管線
+        this.performUpdate();
+        resolve(true);
+      });
+    });
+  }
+
+  override disconnectedCallback() {
+    if (this._rafId !== null) {
+      cancelAnimationFrame(this._rafId);
+      this._rafId = null;
+    }
+    super.disconnectedCallback();
+  }
+
+  override render() {
+    return html`<div class="metric-display">Value: ${this.dataPoint}</div>`;
+  }
+}
+```
+
+通過理解並精確把控 `requestUpdate` 到 `performUpdate` 的轉換過程，開發者能夠在深入控制組件渲染節奏的同時，確保整個應用的微任務隊列維持在最優吞吐量。
+
+### 渲染根節點 createRenderRoot 與更新門禁 shouldUpdate
+
+在 `performUpdate()` 正式進入 DOM 模板求值與差量渲染之前，組件必須確定兩項關鍵決策：**渲染掛載的目標根節點（Render Root）**，以及**當前變更是否具備渲染必要性（Update Gating）**。
+
+`createRenderRoot` 與 `shouldUpdate` 分別承擔了組件的「空間隔離策略」與「時間短路優化」職責。
+
+#### 1. createRenderRoot 與 DOM 封裝模式
+
+默認情況下，Lit 會為組件創建封閉的 Shadow DOM。`createRenderRoot` 在組件生命週期的初始化階段被調用一次，用於返回組件模板最終掛載的 DOM 容器。
+
+##### Shadow DOM 默認行為與自定義配置
+
+默認實現會調用 `this.attachShadow(this.shadowRootOptions)`，並默認注入 `{ mode: 'open' }`。開發者可通過重寫靜態屬性 `shadowRootOptions` 啟用焦點委託（`delegatesFocus`）或插槽手動分配模式（`slotAssignment: 'manual'`）：
+
+```typescript
+import { LitElement } from 'lit';
+
+export class AccessibleButton extends LitElement {
+  // 自定義 Shadow Root 創建參數
+  static override shadowRootOptions: ShadowRootInit = {
+    mode: 'open',
+    delegatesFocus: true,
+  };
+}
+```
+
+##### Light DOM 模式適配
+
+在需要融入外部全域 CSS 體系（如 Tailwind CSS、Bootstrap）或需要自定義元素內容直接作為父級表格/列表語義子節點時，可覆寫 `createRenderRoot` 返回 `this`，切換為 Light DOM 渲染模式：
+
+```typescript
+export class LightTableItem extends LitElement {
+  /**
+   * 覆寫 createRenderRoot 將渲染目標指向宿主元素自身
+   * 缺點：失去樣式封裝與 Scoped CSS 能力，靜態 styles 聲明將失效
+   */
+  override createRenderRoot(): HTMLElement {
+    return this;
+  }
+}
+```
+
+##### 渲染根架構對比
+
+| 特性維度     | 默認模式 (Shadow DOM)               | Light DOM 模式 (`return this`)           |
+| :----------- | :---------------------------------- | :--------------------------------------- |
+| **容器節點** | `this.shadowRoot`                   | `this`（宿主元素自身）                   |
+| **樣式隔離** | 完整隔離，支持 `adoptedStyleSheets` | 無隔離，完全受外部全域 CSS 影響          |
+| **插槽機制** | 原生 `<slot>` 分發投影              | 無法使用原生 `<slot>` 標籤               |
+| **樣式聲明** | 支持 `static styles = css`...``     | `static styles` 自動失效，需依賴外部類名 |
+
+#### 2. shouldUpdate 的更新決策與短路效應
+
+`shouldUpdate` 是進入具體渲染管線前的第一道同步門禁。其函數簽名如下：
+
+```typescript
+protected shouldUpdate(_changedProperties: PropertyValues): boolean
+```
+
+它接收本次微任務週期內累積的 `_changedProperties` 快照。若返回 `false`，管線將立即執行短路邏輯。
+
+##### 短路引發的生命週期分流拓撲
+
+當 `shouldUpdate` 返回不同布爾值時，生命週期鉤子的執行路徑如下：
+
+* 返回 `true`（默認）：
+  執行 `willUpdate()` $\rightarrow$ 執行 `update()` $\rightarrow$ 執行 `render()` $\rightarrow$ 寫入 DOM $\rightarrow$ 執行 `firstUpdated()` / `updated()` $\rightarrow$ `updateComplete` 成功 Resolve。
+* 返回 `false`（短路）：
+  **跳過** `willUpdate()`、`update()`、`render()`、`updated()` 全套渲染鏈條 $\rightarrow$ 清空內部更新鎖 $\rightarrow$ `updateComplete` 依然正常 Resolve。
+
+#### 3. 門禁攔截實戰：純組件（Pure Component）優化
+
+在大型應用中，若某些響應式屬性頻繁變更，但僅在滿足特定業務條件時才需要觸發視圖重繪，覆寫 `shouldUpdate` 能夠有效避免不必要的模板 Diff 計算：
+
+```typescript
+import { LitElement, html, property, PropertyValues } from 'lit';
+
+export class OptimizedDataGrid extends LitElement {
+  @property({ type: Array })
+  accessor records: Array<{ id: string; value: number }> = [];
+
+  @property({ type: Boolean })
+  accessor isVisible = false;
+
+  @property({ type: Number })
+  accessor threshold = 100;
+
+  override shouldUpdate(changedProperties: PropertyValues<this>): boolean {
+    // 規則 1：若組件處於不可見狀態，阻斷所有渲染計算
+    if (!this.isVisible && !changedProperties.has('isVisible')) {
+      return false;
+    }
+
+    // 規則 2：若僅 records 變更，但長度為 0 且之前也為空，阻斷更新
+    if (changedProperties.has('records') && changedProperties.size === 1) {
+      const oldRecords = changedProperties.get('records');
+      if (oldRecords?.length === 0 && this.records.length === 0) {
+        return false;
+      }
+    }
+
+    return true;
+  }
+
+  override render() {
+    return html`
+      <div class="grid-container">
+        ${this.records.map((r) => html`<div>${r.id}: ${r.value}</div>`)}
+      </div>
+    `;
+  }
+}
+```
+
+通過在 `shouldUpdate` 中精確評估變更快照，可以在進入 Lit 模板引擎核心 Diff 之前截斷執行鏈，為計算密集型組件提供確定性的性能防護。
+
+### 渲染前狀態派生 willUpdate 與變更集合動態流轉
+
+在響應式組件架構中，「派生狀態」（Derived State）的計算時機至關重要。若在渲染完成後再計算派生狀態並更新組件，會引發二次重繪（Double Render）與畫面閃爍；若單純依賴 JavaScript 的 Getter，又可能因在模板中重複調用高耗時計算函數而導致渲染幀率下降。
+
+Lit 3 的 `willUpdate` 生命週期鉤子正是為了解決**渲染前的同步狀態派生與聚合**而設計。它在 `shouldUpdate` 通過之後、模板求值與 DOM 差量更新（`update` / `render`）之前同步觸發。
+
+#### 1. willUpdate 的架構定位與執行語義
+
+`willUpdate` 是整個渲染管線中最後一個能夠**零成本同步修改響應式狀態**的生命週期節點。
+
+其核心價值在於：開發者可以在此處讀取傳入的原始屬性變更，計算出下游 `render()` 模板所需的衍生數據，並直接寫入其他響應式屬性（`@state`），而**絕不會觸發額外的異步微任務或多餘的渲染週期**。
+
+```typescript
+protected willUpdate(_changedProperties: PropertyValues): void
+```
+
+##### willUpdate 的執行特徵
+
+* 同步阻塞：在 `performUpdate()` 內部同步執行，完全阻塞後續的 `render()` 調用，確保渲染時獲取的數據具備原子性（Atomicity）。
+* 首繪與重繪通用：在組件生命週期中，無論是首次渲染（First Render）還是後續屬性變更引發的更新，`willUpdate` 均會被執行。
+* 狀態合流：在 `willUpdate` 內部對 `@property` 或 `@state` 進行的同步賦值，會直接合並到當前更新批次中。
+
+#### 2. 同步狀態突變與變更集合的動態流轉
+
+理解 `willUpdate` 的關鍵在於理解 `_changedProperties`（即 `PropertyValues`）在該階段的「動態合流機制」。
+
+##### willUpdate 與 updated 的賦值行為差異
+
+在不同的生命週期鉤子中修改響應式屬性，底層狀態機會採取截然不同的處置策略：
+
+| 賦值發生位置     | 調度器行為                                                                       | 是否開啟新微任務               | 渲染次數             | 適用場景                          |
+| :--------------- | :------------------------------------------------------------------------------- | :----------------------------- | :------------------- | :-------------------------------- |
+| **`willUpdate`** | 攔截調度，直接寫入底層值，並將新屬性**動態追加**至當前更新批次的變更集合中       | **否**（當前 Tick 消化）       | 1 次（無縫合流）     | 純數據派生、值域校準、依賴重置    |
+| **`updated`**    | 正常觸發 `requestUpdate`，因當前渲染已結束，重新將 `isUpdatePending` 置為 `true` | **是**（註冊下一個 microtask） | 2 次（引發二次重繪） | 依賴 DOM 佈局尺寸後的反向狀態同步 |
+
+##### 變更集合的動態擴展原理
+
+當在 `willUpdate` 內部執行 `this.derivedProp = calculate(this.sourceProp)` 時，底層調用鏈路如下：
+
+1. 觸發 `derivedProp` 的 Setter。
+2. Setter 調用 `requestUpdate('derivedProp', oldValue)`。
+3. `requestUpdate` 檢測到當前正處於 `performUpdate` 的執行棧中，且 `derivedProp` 確實改變。
+4. `ReactiveElement` 將 `derivedProp` 動態注入到正在傳遞給各生命週期函數的 `_changedProperties` Map 中。
+5. 當代碼執行進入後續的 `update()` 和 `render()` 時，`derivedProp` 已經是最新值；當進入 `updated(changedProperties)` 時，`changedProperties` 中同時包含觸發源 `sourceProp` 與派生屬性 `derivedProp` 的舊值記錄。
+
+#### 3. PropertyValues 類型安全與快照分析
+
+`PropertyValues<this>` 是 `Map<keyof this, unknown>` 的泛型特化，用於精確記錄屬性在**進入本次更新週期前**的原始快照。
+
+```typescript
+import { LitElement, html, property, state, PropertyValues } from 'lit';
+
+export class MetricChart extends LitElement {
+  @property({ type: Array })
+  accessor rawData: number[] = [];
+
+  @property({ type: Number })
+  accessor scale = 1;
+
+  // 派生狀態：由 rawData 和 scale 共同計算
+  @state()
+  accessor normalizedPoints: string = '';
+
+  @state()
+  accessor maxPeak: number = 0;
+
+  override willUpdate(changedProperties: PropertyValues<this>) {
+    // 1. 守衛判斷：僅當依賴項確實發生了變更時才執行重算
+    if (changedProperties.has('rawData') || changedProperties.has('scale')) {
+      // 獲取舊值快照以進行增量比對（若需要）
+      const previousRawData = changedProperties.get('rawData');
+
+      // 2. 執行高耗時派生計算
+      this.maxPeak = this.rawData.length > 0 ? Math.max(...this.rawData) : 0;
+      this.normalizedPoints = this.rawData
+        .map((val, idx) => `${idx * 10},${val * this.scale}`)
+        .join(' ');
+
+      // 注意：此處修改 maxPeak 和 normalizedPoints 不會引發額外的異步渲染
+    }
+  }
+
+  override render() {
+    return html`
+      <div class="chart-wrapper">
+        <span class="peak">Peak: ${this.maxPeak}</span>
+        <svg><polyline points="${this.normalizedPoints}" /></svg>
+      </div>
+    `;
+  }
+}
+```
+
+##### 讀取舊值與當前值的黃金準則
+
+* 讀取「變更前」的值：調用 `changedProperties.get('propName')`。若該屬性本次未變更，`changedProperties.has('propName')` 返回 `false`。
+* 讀取「當前最新」的值：直接通過 `this.propName` 訪問。
+
+#### 4. 生產級狀態派生架構模式
+
+在複雜組件設計中，`willUpdate` 常用於處理以下三種核心架構模式：
+
+##### 模式 A：數據正規化與邊界值校準（Data Sanitation & Clamping）
+
+當外部傳入的屬性可能超出合法區間時，在 `willUpdate` 中進行同步修正，避免非法數據流入 DOM 渲染或子組件：
+
+```typescript
+@property({ type: Number })
+accessor value = 0;
+
+@property({ type: Number })
+accessor min = 0;
+
+@property({ type: Number })
+accessor max = 100;
+
+override willUpdate(changedProperties: PropertyValues<this>) {
+  if (
+    changedProperties.has('value') ||
+    changedProperties.has('min') ||
+    changedProperties.has('max')
+  ) {
+    // 同步校準值域，強制收斂在 [min, max] 區間
+    const clampedValue = Math.min(Math.max(this.value, this.min), this.max);
+    if (this.value !== clampedValue) {
+      this.value = clampedValue; // 安全覆寫，更新集合自動同步
+    }
+  }
+}
+```
+
+##### 模式 B：多源狀態級聯重置（Cascade State Reset）
+
+當上游的主鍵或篩選條件發生變更時，自動重置下游的內部選中態或分頁游標：
+
+```typescript
+@property({ type: String })
+accessor categoryId = '';
+
+@state()
+accessor activeItemId: string | null = null;
+
+@state()
+accessor pageIndex = 1;
+
+override willUpdate(changedProperties: PropertyValues<this>) {
+  // 分類切換時，原子化重置內部交互狀態
+  if (changedProperties.has('categoryId')) {
+    this.activeItemId = null;
+    this.pageIndex = 1;
+  }
+}
+```
+
+#### 5. 狀態派生策略對比與死循環防禦
+
+在 Lit 架構中，派生狀態有多種實現方式，必須根據計算開銷與生命週期依賴進行嚴格權衡：
+
+| 方案                   | 實現機制                  | 計算時機                  | 緩存能力                       | 適用場景                                              |
+| :--------------------- | :------------------------ | :------------------------ | :----------------------------- | :---------------------------------------------------- |
+| **`willUpdate` 派生**  | 響應式屬性 + 變更集合過濾 | 僅在依賴項變更時計算 1 次 | 強（保存在 `@state` 實例字段） | 高開銷數據轉換、多依賴複雜聚合、需向下傳遞的狀態      |
+| **Getter 計算屬性**    | 原生 `get derived()`      | 每次模板求值時均重新計算  | 無緩存（每次讀取均執行）       | 極輕量計算（如字符串拼接、布爾取反）                  |
+| **`updated` 反向計算** | DOM 落地後的生命週期賦值  | 渲染完成後的下一微任務    | 引發二次重繪                   | 依賴 DOM 實際尺寸（如 `getBoundingClientRect`）的計算 |
+
+##### 死循環防禦法則
+
+在 `willUpdate` 內部修改狀態時，**嚴禁編寫無條件的屬性賦值代碼**：
+
+```typescript
+// 災難性代碼：無條件賦值引發無限循環或邏輯混亂
+override willUpdate(changedProperties: PropertyValues<this>) {
+  // 錯誤：每次 willUpdate 執行均修改 count，若未加防禦，易引發不可控的狀態振盪
+  this.count = this.count + 1;
+
+  // 正確：必須始終包裹在 changedProperties.has() 守衛條件中
+  if (changedProperties.has('triggerSource')) {
+    this.count = this.calculateNewCount();
+  }
+}
+```
+
+通過嚴格遵循「依賴項變更守衛 $\rightarrow$ 同步計算派生值 $\rightarrow$ 動態合流進入渲染」的規範，`willUpdate` 能夠確保組件的渲染管線在維持單次執行的極致性能下，完成複雜狀態的精確流轉。
+
+### 屬性反射與 update / render 差量更新機制
+
+在通過 `shouldUpdate` 與 `willUpdate` 確定了狀態有效性後，`performUpdate()` 正式進入視圖更新階段。
+
+該階段的核心由 `update()` 方法統籌，主要完成兩大任務：**響應式屬性向原生 HTML 特性的反射（Property-to-Attribute Reflection）**，以及**調用 `render()` 執行基於動態槽位（Part System）的差量 DOM 更新**。
+
+#### 1. update 核心調度器的執行時序
+
+`update()` 方法是連接響應式數據與底層 DOM 的中樞。其默認執行的同步時序如下：
+
+1. 執行屬性反射：遍歷 `_changedProperties`，檢索所有標記為 `reflect: true` 的屬性，將 JavaScript 運行時數據序列化並寫入宿主元素的 HTML Attribute。
+2. 執行模板求值：調用開發者定義的 `render()` 函數，獲取返回的 `TemplateResult`（或可渲染對象）。
+3. 提交差量更新：調用 `lit-html` 的 `render(templateResult, this.renderRoot, options)`，將模板中的動態表達式差量同步至真實 DOM 節點。
+
+```typescript
+// ReactiveElement 與 LitElement 中 update 核心邏輯架構示意
+override update(changedProperties: PropertyValues) {
+  // 1. 同步反射屬性至宿主節點的 Attribute
+  for (const [prop, options] of this.constructor.elementProperties) {
+    if (options.reflect === true && changedProperties.has(prop)) {
+      this._propertyToAttribute(prop, this[prop], options);
+    }
+  }
+
+  // 2. 調用模板渲染並提交 DOM Diff
+  const templateResult = this.render();
+  if (templateResult !== undefined) {
+    // 委託 lit-html 執行高精度槽位比對
+    litHtmlRender(templateResult, this.renderRoot, this.renderOptions);
+  }
+}
+```
+
+#### 2. 屬性向特性（Property-to-Attribute）反射機制
+
+當屬性聲明了 `reflect: true` 時，Lit 會在 `update()` 階段調用自定義或內置的 `toAttribute` 轉換器，將值寫入原生 DOM。
+
+##### 反射規則與邊界處理
+
+* 常規數據序列化：如字符串或數字，調用 `this.setAttribute(attrName, String(value))`。
+* 布爾型特性（Boolean Attributes）：
+  * 若值為 `true`，調用 `this.setAttribute(attrName, '')`（即 `<my-element disabled>`）。
+  * 若值為 `false`，調用 `this.removeAttribute(attrName)`（徹底移除該特性）。
+* 空值移除：若值轉換為 `null` 或 `undefined`，Lit 自動調用 `this.removeAttribute(attrName)`，保持 HTML 結構乾淨。
+
+由於屬性反射是在 `update()` 階段集中批量進行的，這保證了在同一個更新微任務中，多次屬性突變只會引發一次最終特性的寫入。
+
+#### 3. lit-html 動態槽位（Part System）差量更新原理
+
+不同於傳統框架（如 React 或 Vue）構建整棵虛擬 DOM 樹（Virtual DOM Tree）並進行遞歸樹 Diff，Lit 依賴 `lit-html` 的靜態模板標籤與動態槽位（Part System）實現精確定位更新。
+
+##### 虛擬 DOM 與動態槽位（Part System）機制對比
+
+| 特性維度     | 虛擬 DOM 體系 (Virtual DOM)                     | lit-html 動態槽位機制 (Part System)                                |
+| :----------- | :---------------------------------------------- | :----------------------------------------------------------------- |
+| **模板解析** | 每次組件更新時均生成全新的 VNode 樹             | 靜態 HTML 在初次執行時解析為原生 `<template>` 緩存，後續零重複解析 |
+| **比對範圍** | 深度遍歷全量 VNode 節點樹比對 Props 與 Children | **僅遍歷動態表達式插槽（Part 列表）**，靜態 DOM 節點完全跳過比對   |
+| **內存佔用** | 需常駐前後兩次更新的完整 VNode 樹內存對象       | 僅保留輕量級 Part 引用指針（指向真實 TextNode 或 Element）         |
+| **更新開銷** | 開銷與組件模板的整體節點規模成正比              | **開銷僅與動態插值（Bindings）的數量成正比**                       |
+
+```typescript
+// 模板求值示意
+override render() {
+  // 靜態字符串 "Hello, " 與 "!" 在內存中完全共享
+  // 僅 ${this.userName} 被編譯為一個 ChildPart
+  return html`<div class="greeting">Hello, ${this.userName}!</div>`;
+}
+```
+
+當 `render()` 執行時，`lit-html` 僅對每個 `Part` 中綁定的當前值與上次緩存的值進行淺比對（`oldValue !== newValue`）。若值未改變，直接跳過；若值發生變化，則直接通過精確的 DOM API（如 `node.data = newValue` 或 `element.setAttribute(...)`）靶向修改真實 DOM 節點。
+
+#### 4. 覆寫 update 的高級擴展場景
+
+在大部分業務開發中，開發者只需專注於編寫 `render()` 函數。但在特殊架構封裝中（如集成 Canvas、WebGL 渲染管線或封裝無模板的純底層組件），可直接覆寫 `update()` 以繞過 `lit-html` 的默認解析流程：
+
+```typescript
+import { ReactiveElement, PropertyValues } from 'lit';
+import { property } from 'lit/decorators.js';
+
+export class CanvasRendererElement extends ReactiveElement {
+  @property({ type: Number })
+  accessor progress = 0;
+
+  private _ctx: CanvasRenderingContext2D | null = null;
+
+  override firstUpdated() {
+    const canvas = document.createElement('canvas');
+    this.renderRoot.appendChild(canvas);
+    this._ctx = canvas.getContext('2d');
+  }
+
+  /**
+   * 覆寫 update：繞過 lit-html 模板引擎，直接將屬性變更同步至 WebGL/Canvas 上下文
+   */
+  override update(changedProperties: PropertyValues<this>) {
+    // 必須調用 super.update 確保 reflect: true 的屬性正常反射至 Attribute
+    super.update(changedProperties);
+
+    if (changedProperties.has('progress') && this._ctx) {
+      this._ctx.clearRect(0, 0, 300, 150);
+      this._ctx.fillRect(0, 0, this.progress * 3, 20);
+    }
+  }
+}
+```
+
+這種分離設計使得 `ReactiveElement` 可以作為一個通用的響應式狀態機，既能驅動 `LitElement` 的 HTML 模板渲染，也能無縫適配任何自定義的圖形與底層渲染引擎。
+
+### 首次 DOM 落地 firstUpdated 與 DOM 查詢時序
+
+在組件的生命週期中，獲取真實 DOM 節點的引用、初始化依賴物理節點的第三方庫（如 ECharts、Monaco Editor、D3.js）以及測量佈局尺寸，是前端工程中最常見的操作。
+
+Lit 3 提供了 `firstUpdated` 生命週期鉤子，作為組件**首次完成 DOM 模板求值並成功寫入渲染根（Render Root）後的專用入口**。
+
+#### 1. firstUpdated 的架構定位與執行前提
+
+`firstUpdated` 僅在組件實例的生命週期中**嚴格執行一次**（除非組件被銷毀並重新構造）。
+
+```typescript
+protected firstUpdated(_changedProperties: PropertyValues): void
+```
+
+##### 執行時機與確定性保證
+
+`firstUpdated` 在微任務執行棧中的位置緊隨首次 `update()` 與 `render()` 之後。當代碼進入 `firstUpdated` 時，底層運行時提供以下確定性保證：
+
+* Render Root 已填充：組件模板中聲明的所有靜態 DOM 標籤與首次動態表達式已全量寫入 `this.renderRoot`（通常是 `ShadowRoot`）。
+* 原生節點可尋址：調用 `this.renderRoot.querySelector` 可以穩定獲取內部節點引用。
+* 接收初始變更快照：傳入的 `_changedProperties` 包含組件實例化以來所有賦予初始值的屬性鍵值對。
+
+#### 2. connectedCallback 與 firstUpdated 邊界對比
+
+開發者常犯的典型錯誤是在 `connectedCallback` 中嘗試查詢內部 DOM。深入理解兩者的職責邊界是避免運行時 `null` 指針異常的關鍵。
+
+##### 核心維度對比
+
+| 維度                | `connectedCallback`                                   | `firstUpdated`                                              |
+| :------------------ | :---------------------------------------------------- | :---------------------------------------------------------- |
+| **執行時機**        | 元素被插入文檔 DOM 樹的瞬間（同步）                   | 首次微任務渲染管線（`performUpdate`）完成後（異步）         |
+| **執行次數**        | 每次節點掛載均觸發（移動節點會多次觸發）              | **實例生命週期內僅執行 1 次**                               |
+| **Shadow DOM 狀態** | 僅創建了空的 `ShadowRoot`，**內部節點尚未生成**       | **內部 DOM 節點已全量生成並完成初始綁定**                   |
+| **安全操作**        | 註冊全域事件、初始化 Controller、讀取 Attribute       | **查詢內部 DOM 節點、測量尺寸、初始化第三方 Canvas/圖表庫** |
+| **危險操作**        | 執行 `this.renderRoot.querySelector`（必返回 `null`） | 無條件修改響應式屬性（易引發二次微任務重繪）                |
+
+#### 3. DOM 查詢裝飾器機制與選型維度
+
+Lit 提供了多種 DOM 查詢裝飾器，其底層均基於對 `this.renderRoot` 的延遲代理訪問：
+
+```typescript
+import { LitElement, html } from 'lit';
+import { query, queryAll, queryAsync } from 'lit/decorators.js';
+
+export class MediaViewerElement extends LitElement {
+  // 1. @query: 原型 Getter，每次調用等價於 this.renderRoot.querySelector('video')
+  @query('video')
+  accessor videoElement!: HTMLVideoElement;
+
+  // 2. @queryAll: 每次調用等價於 this.renderRoot.querySelectorAll('.track')
+  @queryAll('.track')
+  accessor trackElements!: NodeListOf<HTMLSpanElement>;
+
+  // 3. @queryAsync: 異步查詢，內部會自動 await this.updateComplete 再執行查詢
+  @queryAsync('#canvas-layer')
+  accessor canvasPromise!: Promise<HTMLCanvasElement>;
+
+  override render() {
+    return html`
+      <div class="player">
+        <video src="video.mp4"></video>
+        <span class="track">Track 1</span>
+        <span class="track">Track 2</span>
+        <canvas id="canvas-layer"></canvas>
+      </div>
+    `;
+  }
+}
+```
+
+##### 查詢裝飾器的選型決策
+
+* `@query(selector, cache?: boolean)`：
+  適用於模板中始終存在的靜態節點。若傳入 `cache: true`，Lit 會在首次查詢後緩存該 DOM 引用；**注意：若節點受條件渲染（如 `?if`）控制，嚴禁啟用緩存**。
+* `@queryAsync(selector)`：
+  專門用於應對**條件渲染**或**依賴異步數據加載後才出現的 DOM 節點**。它強制等待當前及潛在的更新微任務清空後再執行尋址，保證返回包含真實節點的 Promise。
+
+#### 4. 父子組件首次渲染時序錯位陷阱
+
+在組件嵌套拓撲中，父組件與子自定義元素的 `firstUpdated` 執行時序存在嚴格的物理先後順序，但子組件的內部渲染並非與父組件完全同步。
+
+##### 嵌套時序陷阱分析
+
+當父組件 `<parent-box>` 的模板中包含子組件 `<child-view>` 時：
+
+1. 父組件執行 `render()`，將 `<child-view>` 標籤寫入父級 Shadow DOM。
+2. 瀏覽器原生引擎觸發 `<child-view>` 的 `connectedCallback`。
+3. 父組件的 DOM 寫入完成，**父組件同步進入 `firstUpdated`**。
+4. 此時，子組件 `<child-view>` 僅完成了實例化與連接，**子組件自身的異步渲染微任務可能尚未執行完畢**！
+5. 若父組件在 `firstUpdated` 中嘗試讀取子組件內部 Shadow DOM 中的節點，將遭遇 `null` 或未完全初始化的狀態。
+
+##### 正確的跨組件就緒協同架構
+
+```typescript
+import { LitElement, html } from 'lit';
+import { query } from 'lit/decorators.js';
+import { ChildViewComponent } from './child-view.js';
+
+export class ParentBoxComponent extends LitElement {
+  @query('child-view')
+  accessor childView!: ChildViewComponent;
+
+  override async firstUpdated() {
+    // 錯誤做法：直接調用依賴子組件內部 DOM 的方法
+    // this.childView.measureChildLayout(); // 運行時時序異常
+
+    // 正確架構：顯式等待子組件的 updateComplete 異步鎖 Resolve
+    await this.childView.updateComplete;
+
+    // 此時子組件的 firstUpdated 與 DOM 樹已完全就緒
+    this.childView.measureChildLayout();
+  }
+
+  override render() {
+    return html`
+      <div class="wrapper">
+        <child-view></child-view>
+      </div>
+    `;
+  }
+}
+```
+
+#### 5. 第三方庫集成與佈局度量實踐
+
+在 `firstUpdated` 中集成非聲明式第三方庫時，應嚴格配合 `ResizeObserver` 或異步狀態鎖，防禦佈局抖動（Layout Thrashing）與容器尺寸為 0 的邊界異常：
+
+```typescript
+import { LitElement, html, css } from 'lit';
+import { query } from 'lit/decorators.js';
+
+export class ChartContainer extends LitElement {
+  static override styles = css`
+    :host {
+      display: block;
+      width: 100%;
+      height: 400px;
+    }
+    .chart-canvas {
+      width: 100%;
+      height: 100%;
+    }
+  `;
+
+  @query('.chart-canvas')
+  accessor chartContainerNode!: HTMLDivElement;
+
+  private _resizeObserver: ResizeObserver | null = null;
+
+  override firstUpdated() {
+    // 1. 初始化第三方庫實例（此時 DOM 節點引用已完全確定）
+    this._initializeThirdPartyWidget(this.chartContainerNode);
+
+    // 2. 防禦物理尺寸未計算問題（如組件處於 display: none 的父容器中）
+    this._resizeObserver = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        const { width, height } = entry.contentRect;
+        if (width > 0 && height > 0) {
+          this._handleResize(width, height);
+        }
+      }
+    });
+
+    this._resizeObserver.observe(this);
+  }
+
+  override disconnectedCallback() {
+    // 銷毀 Observer 防止內存洩漏
+    this._resizeObserver?.disconnect();
+    this._resizeObserver = null;
+    super.disconnectedCallback();
+  }
+
+  private _initializeThirdPartyWidget(node: HTMLElement) {
+    // 調用第三方底層圖表庫掛載邏輯
+  }
+
+  private _handleResize(width: number, height: number) {
+    // 響應物理尺寸變化重繪
+  }
+
+  override render() {
+    return html`<div class="chart-canvas"></div>`;
+  }
+}
+```
+
+通過在 `firstUpdated` 中完成精確的節點捕獲，並利用 `await child.updateComplete` 與 `ResizeObserver` 構建時序防禦，能夠確保組件在首次渲染落地時具備高度的工程健壯性。
+
+### 渲染後副作用 updated 與 PropertyValues 快照消費
+
+在 Lit 3 響應式管線中，`updated` 是整個渲染循環中最後執行的同步生命週期鉤子。
+
+當代碼執行進入 `updated` 時，`lit-html` 已經完成了對真實 DOM 的差量比對與寫入。此時，組件的內部狀態（Property/State）與物理 DOM 結構達到完全一致。該階段是執行所有**依賴真實 DOM 物理特性（如焦點、滾動位置、元素尺寸）的副作用（Side Effects）**以及**派發渲染就緒事件**的標準位置。
+
+#### 1. updated 的架構定位與執行語義
+
+```typescript
+protected updated(_changedProperties: PropertyValues): void
+```
+
+##### 執行時機與狀態保證
+
+`updated` 在每次組件更新管線（包括首次渲染與後續更新）即將結束時同步調用。此時底層運行時具備以下確定性：
+
+* DOM 絕對同步：所有在 `render()` 中聲明的標籤、屬性、事件監聽器與文本插值均已精準同步至真實 DOM。
+* 快照完整性：`_changedProperties` 保存了本次更新週期中**所有發生變更的屬性鍵以及它們在更新前的歷史值**。
+* 同步執行：`updated` 是在 `performUpdate()` 的同步調用棧內部執行的，執行完畢後當前微任務才會將 `updateComplete` 狀態解鎖。
+
+#### 2. PropertyValues 差異快照的精確消費
+
+在 `updated` 內部，必須基於 `_changedProperties` 進行增量消費，嚴禁無差別地執行全局副作用。
+
+##### 增量比對消費範式
+
+```typescript
+import { LitElement, html, property, PropertyValues } from 'lit';
+
+export class MessageListElement extends LitElement {
+  @property({ type: Array })
+  accessor messages: string[] = [];
+
+  @property({ type: Boolean })
+  accessor autoScroll = true;
+
+  @property({ type: String })
+  accessor highlightId: string | null = null;
+
+  override updated(changedProperties: PropertyValues<this>) {
+    // 必須調用 super.updated 確保基類與 Controller 邏輯正常執行
+    super.updated(changedProperties);
+
+    // 1. 單一依賴副作用：僅當 messages 變更且啟用了 autoScroll 時滾動到底部
+    if (changedProperties.has('messages') && this.autoScroll) {
+      this._scrollToBottom();
+    }
+
+    // 2. 舊值比對副作用：僅當 highlightId 實質變更時切換焦點
+    if (changedProperties.has('highlightId')) {
+      const previousId = changedProperties.get('highlightId');
+      this._updateFocusHighlight(previousId, this.highlightId);
+    }
+  }
+
+  private _scrollToBottom() {
+    const container = this.renderRoot.querySelector('.scroll-container');
+    if (container) {
+      container.scrollTop = container.scrollHeight;
+    }
+  }
+
+  private _updateFocusHighlight(oldId: string | null | undefined, newId: string | null) {
+    // 根據新舊 ID 操作真實 DOM 節點焦點
+  }
+
+  override render() {
+    return html`
+      <div class="scroll-container">
+        ${this.messages.map((m, idx) => html`<div id="msg-${idx}">${m}</div>`)}
+      </div>
+    `;
+  }
+}
+```
+
+#### 3. 典型的渲染後副作用架構模式
+
+##### 模式 A：無障礙焦點管理（A11y Focus Management）
+
+在模態框（Modal）打開、表單驗證出錯或動態路由切換後，焦點必須精準轉移至對應的真實 DOM 元素上：
+
+```typescript
+@property({ type: Boolean })
+accessor isOpen = false;
+
+override updated(changedProperties: PropertyValues<this>) {
+  super.updated(changedProperties);
+
+  if (changedProperties.has('isOpen') && this.isOpen) {
+    // DOM 已渲染，安全調用原生 focus
+    const input = this.renderRoot.querySelector<HTMLInputElement>('#primary-input');
+    input?.focus();
+  }
+}
+```
+
+##### 模式 B：派發與 DOM 就緒強相關的自定義事件
+
+在複雜組件通信中，若父組件需要獲取子組件渲染後的真實尺寸或佈局信息，應在 `updated` 中派發自定義事件（Custom Events）：
+
+```typescript
+override updated(changedProperties: PropertyValues<this>) {
+  super.updated(changedProperties);
+
+  if (changedProperties.has('dataItems')) {
+    // 確保 DOM 渲染完成後通知外部容器
+    this.dispatchEvent(
+      new CustomEvent('layout-ready', {
+        detail: { contentHeight: this.renderRoot.firstElementChild?.clientHeight ?? 0 },
+        bubbles: true,
+        composed: true, // 穿透 Shadow DOM 邊界
+      })
+    );
+  }
+}
+```
+
+#### 4. updated 內狀態二次突變的代價與死循環防禦
+
+與 `willUpdate` 不同，在 `updated` 內部對響應式屬性進行賦值，會引發完全不同的底層調度行為。
+
+##### 二次更新（Secondary Update）的調度開銷
+
+當在 `updated` 中執行 `this.someState = newValue` 時：
+
+1. 觸發 Setter 並調用 `requestUpdate('someState', oldValue)`。
+2. 由於當前的 `performUpdate()` 已經越過了渲染階段，Lit **無法將該變更合並到當前更新批次**。
+3. 調度器被迫調用 `scheduleUpdate()`，向瀏覽器微任務隊列**註冊一個全新的異步微任務 Tick**。
+4. 當下一個微任務執行時，組件重新經歷 `shouldUpdate` $\rightarrow$ `willUpdate` $\rightarrow$ `render` $\rightarrow$ `updated` 全流程。
+
+這意味著一次用戶交互導致了**兩次微任務排期與兩次 DOM 差量計算**，直接引發性能損耗與潛在的視圖閃爍。
+
+##### 狀態變更位置決策矩陣
+
+| 變更目標 / 場景               | 推薦放置位置 | 原因                                              |
+| :---------------------------- | :----------- | :------------------------------------------------ |
+| **數據派生 / 格式化**         | `willUpdate` | 0 成本合流，單次渲染完成                          |
+| **邊界值裁剪 (Clamping)**     | `willUpdate` | 防止非法數據進入 DOM 渲染階段                     |
+| **依賴 DOM 測量後的狀態回寫** | `updated`    | 必須在真實 DOM 生成後獲取 `getBoundingClientRect` |
+
+##### 死循環防禦實踐
+
+若業務邏輯必須在 `updated` 內部讀取 DOM 並回寫狀態，必須構建嚴格的「值比對守衛」，否則將直接引發微任務死循環並卡死瀏覽器線程：
+
+```typescript
+@property({ type: Number })
+accessor containerWidth = 0;
+
+override updated(changedProperties: PropertyValues<this>) {
+  super.updated(changedProperties);
+
+  const rect = this.getBoundingClientRect();
+
+  // 嚴格防禦：只有當測量值與當前狀態真正不同時才賦值
+  // 缺乏此守衛將直接導致 updated -> requestUpdate -> updated 的無限遞歸
+  if (this.containerWidth !== rect.width) {
+    this.containerWidth = rect.width; // 觸發下一輪微任務更新
+  }
+}
+```
+
+通過精確使用 `changedProperties.has()` 守衛過濾、嚴格區分 `willUpdate` 與 `updated` 的職責，並對 DOM 反向回寫實施強制值比對，能夠確保渲染後副作用的高效執行與系統穩定性。
+
+### 異步就緒狀態機 updateComplete 與 getUpdateComplete 擴展
+
+在現代微前端與富客戶端應用中，異步更新機制雖然保證了性能，但同時帶來了「狀態就緒判定」的挑戰。外部調用方或自動化測試框架無法通過同步代碼預測 DOM 何時完成最終渲染。
+
+Lit 3 通過 `updateComplete` Promise 與可重寫的 `getUpdateComplete` 鉤子，構建了一個支持**跨層級、跨切面聚合的異步就緒狀態機**。
+
+#### 1. updateComplete 狀態機生命週期
+
+`updateComplete` 是一個 Getter 屬性，返回一個 `Promise<boolean>`。其狀態機在組件生命週期中持續流轉：
+
+* 空閒態（Idle）：若當前沒有掛起的更新請求，訪問 `element.updateComplete` 會立即返回一個已 Resolved 為 `true` 的 Promise。
+* 調度中（Pending）：一旦 `requestUpdate()` 被觸發，內部更新鎖激活，`updateComplete` 指向一個全新的未決（Pending）Promise。
+* 就緒解析（Resolved）：當微任務執行完 `performUpdate()`，且 `updated()` 鉤子調用結束後，該 Promise 被正式 Resolve。
+
+```typescript
+// 外部安全等待組件渲染完成
+const userCard = document.querySelector('user-card')!;
+userCard.userId = '8848';
+
+// 精準等待 DOM 差量更新寫入完畢
+const isRendered = await userCard.updateComplete;
+console.log('DOM has been completely synchronized:', isRendered);
+```
+
+#### 2. getUpdateComplete 的鏈式擴展機制
+
+在默認情況下，`updateComplete` 僅代表當前宿主組件自身的 `performUpdate` 執行結束。然而在複雜架構中，宿主組件的「完全就緒」往往依賴：
+1. 內部註冊的所有 `ReactiveController` 的異步就緒狀態。
+2. 模板內部的子級 Web Components 的渲染就緒狀態。
+
+Lit 提供了 `getUpdateComplete` 保護方法，允許開發者將外部或子級的異步 Promise 鏈接（Chaining）到當前組件的更新循環中。
+
+```typescript
+// ReactiveElement 內部的默認聚合邏輯
+protected getUpdateComplete(): Promise<boolean> {
+  // 遍歷所有 Controller，將其實現的 getUpdateComplete 納入 Promise.all
+  return this._controllers === undefined
+    ? this._updatePromise
+    : Promise.all(
+        this._controllers.map((c) => c.getUpdateComplete?.())
+      ).then(() => this._updatePromise);
+}
+```
+
+#### 3. 跨層級就緒聚合實戰
+
+當父組件需要確保其 Shadow DOM 內部的子組件全部渲染完畢後，才向外部宣告自身 `updateComplete` 解析時，可覆寫 `getUpdateComplete` 實現鏈式聚合：
+
+```typescript
+import { LitElement, html } from 'lit';
+import { query } from 'lit/decorators.js';
+import { ComplexChartElement } from './complex-chart.js';
+
+export class DashboardWidget extends LitElement {
+  @query('complex-chart')
+  accessor chartElement!: ComplexChartElement;
+
+  /**
+   * 覆寫 getUpdateComplete：將子組件的 updateComplete 串聯至父組件的就緒狀態機中
+   */
+  override async getUpdateComplete(): Promise<boolean> {
+    // 1. 等待父組件自身更新完成
+    const result = await super.getUpdateComplete();
+
+    // 2. 若子組件實例存在，繼續等待子組件完成更新
+    if (this.chartElement) {
+      await this.chartElement.updateComplete;
+    }
+
+    return result;
+  }
+
+  override render() {
+    return html`
+      <div class="widget">
+        <complex-chart></complex-chart>
+      </div>
+    `;
+  }
+}
+```
+
+在此架構下，外部調用方只需執行 `await dashboardWidget.updateComplete`，即可百分之百確定 `<dashboard-widget>` 及其內部的 `<complex-chart>` 均已完成物理 DOM 的渲染。
+
+#### 4. 單元測試與確定性時序斷言
+
+`updateComplete` 是編寫現代 Web Components 單元測試的核心基石。它徹底摒棄了脆弱的 `setTimeout(..., 100)` 經驗主義代碼，實現了確定性的時序斷言。
+
+##### 單元測試中的多輪更新斷言範式
+
+```typescript
+import { fixture, html, expect } from '@open-wc/testing';
+import { CounterElement } from './counter-element.js';
+
+describe('CounterElement Lifecycle Testing', () => {
+  it('should reflect count change deterministically', async () => {
+    const el = await fixture<CounterElement>(html`<counter-element></counter-element>`);
+
+    // 觸發狀態突變
+    el.count = 10;
+
+    // 確定性等待更新微任務執行
+    await el.updateComplete;
+
+    const countDisplay = el.shadowRoot!.querySelector('.display');
+    expect(countDisplay?.textContent).to.equal('10');
+
+    // 若組件在 updated 中引發了二次更新（Secondary Update），需再次 await
+    el.triggerSecondaryUpdate();
+    await el.updateComplete; // 等待第一輪 updated 產生的新微任務
+    await el.updateComplete; // 等待第二輪更新完成
+
+    expect(el.secondaryState).to.be.true;
+  });
+});
+```
+
+通過覆寫 `getUpdateComplete` 串聯微任務鏈條，並在測試與業務邏輯中嚴格依賴 `updateComplete` 狀態機，組件能夠在複雜異步拓撲中保持高度的確定性與架構可預測性。
+
+## 切面邏輯與異步數據流協同（生命週期的橫向擴展）
+
+### ReactiveController 接口規範與動態註冊補償機制
+
+在複雜的前端架構中，單一繼承模式（Subclassing）與類混入模式（Class Mixins）在處理跨組件邏輯複用時，極易引發命名空間衝突、類型推導斷裂以及隱式生命週期耦合（Mixin Hell）。
+
+Lit 3 引入了 **響應式控制器（ReactiveController）模式**，將生命週期能力抽象為可組合、自治且類型安全的切面單元（Aspect Units）。宿主組件通過將生命週期控制權委託給多個獨立的控制器，實現了業務邏輯與視圖渲染的徹底解耦。
+
+#### 1. 橫向邏輯複用架構對比
+
+與主流前端生態的狀態抽象方案相比，`ReactiveController` 具備獨特的面向對象與 DOM 宿主融合特徵：
+
+| 特性維度         | Class Mixins (混入)      | React Hooks                | Vue Composables       | Lit ReactiveController               |
+| :--------------- | :----------------------- | :------------------------- | :-------------------- | :----------------------------------- |
+| **複用機制**     | 原型鏈多重繼承封裝       | 閉包與 Fiber 鏈表          | 依賴注入與 Proxy 收集 | **面向對象切面組合（Composition）**  |
+| **生命週期切入** | 覆寫父類方法（易被遮蔽） | `useEffect` 依賴數組       | 顯式聲明生命週期鉤子  | **實現標準 Controller 接口協議**     |
+| **實例持有**     | 扁平化注入宿主 `this`    | 無實例（純函數重運行）     | 返回響應式 Ref 對象   | **宿主持有獨立 Controller 實例指針** |
+| **運行時動態性** | 靜態編譯期決定           | 調用順序不可變（禁止條件） | 依賴閉包創建          | **支持運行時動態註冊與注銷**         |
+
+#### 2. 核心接口契約規範
+
+`ReactiveController` 體系由兩個核心接口定義：**宿主契約（`ReactiveControllerHost`）** 與 **切面契約（`ReactiveController`）**。
+
+```typescript
+// 宿主必須滿足的接口規範
+export interface ReactiveControllerHost {
+  // 控制器註冊與注銷
+  addController(controller: ReactiveController): void;
+  removeController(controller: ReactiveController): void;
+
+  // 響應式調度觸發
+  requestUpdate(name?: PropertyKey, oldValue?: unknown): void;
+  readonly updateComplete: Promise<boolean>;
+
+  // 原生狀態標記
+  readonly isConnected: boolean;
+}
+
+// 切面控制器可選實現的生命週期鉤子
+export interface ReactiveController {
+  hostConnected?(): void;
+  hostDisconnected?(): void;
+  hostUpdate?(): void;
+  hostUpdated?(): void;
+  getUpdateComplete?(): Promise<boolean> | boolean;
+}
+```
+
+##### 切面生命週期鉤子的精確語義
+
+* `hostConnected()`：宿主調用原生 `connectedCallback()` 時觸發。用於建立全域事件監聽、啟動定時器、初始化 WebGL 上下文或發起初始網絡請求。
+* `hostDisconnected()`：宿主調用原生 `disconnectedCallback()` 時觸發。必須在此處徹底清理所有可能引發內存洩漏的外部資源。
+* `hostUpdate()`：在宿主即將執行 `update()` 和 `render()` 之前同步調用。允許控制器在模板求值前更新自身狀態或反向修改宿主狀態。
+* `hostUpdated()`：在宿主完成 DOM 差量更新且執行完 `updated()` 之後同步調用。用於執行依賴宿主最新 DOM 物理特性的操作。
+* `getUpdateComplete()`：允許控制器將自身的異步 Promise 鏈接至宿主的 `updateComplete` 狀態機中。
+
+#### 3. 宿主與切面的生命週期執行拓撲
+
+在一次完整的渲染週期中，宿主與其內部註冊的多個控制器之間的調用時序具備嚴格的物理順序：
+
+```
+[宿主 connectedCallback]
+       │
+       └─► 遍歷 Controller 列表 ──► 同步執行 controller.hostConnected()
+
+[宿主 performUpdate 啟動]
+       │
+       ├─► 遍歷 Controller 列表 ──► 同步執行 controller.hostUpdate()
+       ├─► 執行 host.shouldUpdate()
+       ├─► 執行 host.willUpdate()
+       ├─► 執行 host.update() ──► 執行 host.render() ──► 寫入 DOM
+       ├─► 執行 host.firstUpdated() / host.updated()
+       │
+       └─► 遍歷 Controller 列表 ──► 同步執行 controller.hostUpdated()
+
+[宿主 disconnectedCallback]
+       │
+       └─► 遍歷 Controller 列表 ──► 同步執行 controller.hostDisconnected()
+```
+
+宿主內部維護了一個控制器集合（`Set<ReactiveController>`），調用順序嚴格遵循控制器的註冊先後順序。
+
+#### 4. 動態註冊補償機制（Lifecycle Compensation）
+
+在真實架構中，控制器並不總是於組件構造時靜態實例化。在按需加載、條件加載或運行時插件系統中，控制器可能在宿主**已經掛載到 DOM 之後**才被動態創建並註冊。
+
+若控制器在組件已處於 `isConnected === true` 的狀態下調用 `host.addController(this)`，常規的生命週期通知將會丟失（因為宿主的 `connectedCallback` 早已執行完畢）。
+
+Lit 在底層設計了**動態註冊補償機制**，其核心源碼邏輯如下：
+
+```typescript
+// ReactiveElement 內部 addController 的動態補償實現
+addController(controller: ReactiveController): void {
+  this._controllers ??= new Set();
+  this._controllers.add(controller);
+
+  // 動態註冊補償核心：
+  // 若組件當前已掛載至 DOM，且控制器定義了 hostConnected 鉤子，
+  // 立即同步調用該鉤子，補償丟失的連接通知
+  if (this.isConnected && this.hasUpdated) {
+    controller.hostConnected?.();
+  }
+}
+```
+
+##### 補償機制的工程價值
+
+* 消除時序依賴：控制器無需關心自身是在構造函數中被靜態實例化，還是在用戶點擊按鈕後被異步動態導入。
+* 狀態確定性：只要執行了 `host.addController(this)`，控制器的 `hostConnected` 必然會立即處於激活狀態，徹底規避了「宿主已就緒而切面未初始化」的幽靈 Bug。
+
+當調用 `host.removeController(controller)` 時，Lit 會從內部集合中將其移除，後續的 `hostUpdate`、`hostUpdated` 及 `hostDisconnected` 將不再向該控制器廣播。
+
+#### 5. 生產級響應式控制器架構實現
+
+以下展示一個高內聚、具備防禦性清理能力的通用視口尺寸監聽控制器（`ElementResizeController`）：
+
+```typescript
+import { ReactiveController, ReactiveControllerHost } from 'lit';
+
+export interface ElementDimensions {
+  width: number;
+  height: number;
+}
+
+export class ElementResizeController implements ReactiveController {
+  private _host: ReactiveControllerHost & HTMLElement;
+  private _resizeObserver: ResizeObserver | null = null;
+
+  public dimensions: ElementDimensions = { width: 0, height: 0 };
+
+  constructor(host: ReactiveControllerHost & HTMLElement) {
+    this._host = host;
+    // 註冊至宿主：若宿主已掛載，將觸發動態註冊補償
+    this._host.addController(this);
+  }
+
+  hostConnected(): void {
+    // 宿主掛載或動態註冊時初始化 ResizeObserver
+    this._resizeObserver = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        const { width, height } = entry.contentRect;
+
+        // 變更守衛：數值實質改變時才驅動宿主更新
+        if (this.dimensions.width !== width || this.dimensions.height !== height) {
+          this.dimensions = { width, height };
+          // 主動調用宿主的響應式調度入口，觸發組件重繪
+          this._host.requestUpdate();
+        }
+      }
+    });
+
+    this._resizeObserver.observe(this._host);
+  }
+
+  hostDisconnected(): void {
+    // 宿主卸載時釋放原生監聽，防禦內存洩漏
+    if (this._resizeObserver) {
+      this._resizeObserver.disconnect();
+      this._resizeObserver = null;
+    }
+  }
+
+  hostUpdate(): void {
+    // 在宿主每次 render 之前執行的切面邏輯（可選）
+  }
+
+  hostUpdated(): void {
+    // 在宿主每次 render 之後執行的切面邏輯（可選）
+  }
+}
+```
+
+##### 宿主組件消費範式
+
+```typescript
+import { LitElement, html, css } from 'lit';
+import { ElementResizeController } from './element-resize-controller.js';
+
+export class ResponsiveCard extends LitElement {
+  static override styles = css`
+    :host {
+      display: block;
+      border: 1px solid #ccc;
+      padding: 16px;
+    }
+    .narrow { background-color: #f9f9f9; }
+    .wide { background-color: #e0f7fa; }
+  `;
+
+  // 實例化控制器，自動綁定生命週期
+  private _resizeCtrl = new ElementResizeController(this);
+
+  override render() {
+    const isNarrow = this._resizeCtrl.dimensions.width < 400;
+
+    return html`
+      <div class="${isNarrow ? 'narrow' : 'wide'}">
+        <p>Current Width: ${this._resizeCtrl.dimensions.width}px</p>
+        <p>Layout Mode: ${isNarrow ? 'Compact' : 'Expanded'}</p>
+      </div>
+    `;
+  }
+}
+```
+
+在此架構中，`ResponsiveCard` 無需編寫任何 `ResizeObserver` 的生命週期監聽與清理代碼，所有底層資源管理、防禦性斷開與響應式更新均被完美封裝在 `ElementResizeController` 內部，展現了 Lit 3 生命週期橫向擴展的極致工程抽象。
+
+### 切面更新鉤子執行拓撲：hostUpdate 與 hostUpdated
+
+在 Lit 3 的組件渲染管線中，`hostUpdate` 與 `hostUpdated` 是專門為 `ReactiveController` 設計的更新切面鉤子。它們以「環繞攔截」（Around-Advice）的形式，分別精確錨定在組件模板求值之前與 DOM 差量寫入之後。
+
+深入理解這兩個切面鉤子與宿主自身生命週期（`shouldUpdate`、`willUpdate`、`render`、`updated`）的交錯拓撲，是構建無副作用、高吞吐量切面邏輯的關鍵。
+
+#### 1. 渲染管線中的切面交錯拓撲
+
+當組件通過微任務啟動 `performUpdate()` 執行棧時，宿主內部方法與各控制器的切面鉤子按照嚴格的物理順序同步交替執行。
+
+##### 完整更新執行時序表
+
+| 順序  | 執行主體        | 調用方法 / 鉤子                        | 階段性質       | 核心職責與 DOM 狀態                              |
+| :---- | :-------------- | :------------------------------------- | :------------- | :----------------------------------------------- |
+| **1** | Controller 集合 | `controller.hostUpdate()`              | **切面前置**   | 讀取外部狀態，在模板計算前完成切面數據注入       |
+| **2** | 宿主元素 (Host) | `host.shouldUpdate(changedProperties)` | 宿主門禁       | 判定本次更新是否需要推進渲染管線                 |
+| **3** | 宿主元素 (Host) | `host.willUpdate(changedProperties)`   | 宿主狀態派生   | 宿主內部響應式屬性的同步計算與合流               |
+| **4** | 宿主元素 (Host) | `host.update(changedProperties)`       | 宿主反射與渲染 | 執行特性反射，調用 `render()`，提交 DOM 差量更新 |
+| **5** | 宿主元素 (Host) | `host.firstUpdated()` (僅首次)         | 宿主首繪       | 首次 DOM 生成後的宿主級回調                      |
+| **6** | 宿主元素 (Host) | `host.updated(changedProperties)`      | 宿主後置       | DOM 絕對同步後的宿主級副作用消費                 |
+| **7** | Controller 集合 | `controller.hostUpdated()`             | **切面後置**   | 獲取宿主最新 DOM 物理節點，執行切面副作用        |
+| **8** | 狀態機核心      | `resolve(updateComplete)`              | 異步解鎖       | 清空更新鎖，解析 `updateComplete` Promise        |
+
+#### 2. hostUpdate 執行語義：渲染前的無損狀態注入
+
+`hostUpdate` 是控制器在組件即將進入模板 Diff 之前，最後一次調整數據結構的機會。
+
+##### 無損同步注入特性
+
+在 `hostUpdate` 執行期間，組件尚未進入 `shouldUpdate` 與 `render`。這意味著：
+* 同步賦值安全：控制器在此處修改自身狀態或修改宿主的 `@state` 屬性，其變更會被自然包含在隨後的 `render()` 求值中。
+* 零二次渲染開銷：在 `hostUpdate` 內部即使調用了 `this.host.requestUpdate()`，由於當前本就處於 `performUpdate` 執行棧中，調度器不會重複註冊新的微任務，實現了真正的 0 成本合流。
+
+##### 典型架構場景
+
+* 外部狀態倉庫同步：訂閱 Redux、MobX 或外部 Observable Store，在組件重繪前將外部狀態的最新快照提取並賦予控制器字段。
+* 渲染前置上下文校驗：檢查宿主屬性是否滿足特定渲染條件，若不滿足則動態注入降級數據。
+
+#### 3. hostUpdated 執行語義：渲染後的 DOM 物理特性消費
+
+當生命週期行進至 `hostUpdated` 時，宿主自身的 `render()` 與 `updated()` 已全部執行完畢，真實 DOM（無論是 Shadow DOM 還是 Light DOM）已完全處於最新狀態。
+
+##### 執行邊界與二次更新防護
+
+* DOM 尋址安全：控制器可通過 `(this.host as HTMLElement).shadowRoot` 訪問組件內部剛剛生成的真實節點。
+* 二次渲染風險：與宿主的 `updated` 相同，若在 `hostUpdated` 內部調用 `this.host.requestUpdate()` 或修改宿主響應式屬性，**必然會觸發全新的異步微任務排期，引發二次渲染**。因此，若必須在 `hostUpdated` 中回寫宿主狀態，必須施加嚴格的數值變更防禦（Dirty Check）。
+
+##### 典型架構場景
+
+* 浮層與 Tooltip 靶向定位：在宿主節點渲染完成後，通過 Floating UI 或 Popper.js 獲取宿主節點的物理邊界並計算浮層坐標。
+* 自動滾動與視口同步：檢查宿主內部的滾動容器節點，根據新內容長度執行平滑滾動。
+
+#### 4. 多切面鏈式協同與實戰架構
+
+當宿主註冊了多個 `ReactiveController` 時，Lit 會嚴格按照註冊的先後順序（FIFO）執行其更新鉤子。
+
+以下展示一個高精度的組件渲染性能審計控制器（`LifecycleProfilerController`），該控制器完整利用了 `hostUpdate` 與 `hostUpdated` 的環繞時序：
+
+```typescript
+import { ReactiveController, ReactiveControllerHost } from 'lit';
+
+export class LifecycleProfilerController implements ReactiveController {
+  private _host: ReactiveControllerHost & HTMLElement;
+  private _componentName: string;
+  private _renderStartTime = 0;
+
+  // 記錄歷史渲染耗時（毫秒）
+  public lastRenderDuration = 0;
+
+  constructor(host: ReactiveControllerHost & HTMLElement) {
+    this._host = host;
+    this._componentName = host.localName || host.constructor.name;
+    this._host.addController(this);
+  }
+
+  hostUpdate(): void {
+    // 1. 在宿主開始計算模板與 DOM Diff 前打上高精度時間戳
+    this._renderStartTime = performance.now();
+  }
+
+  hostUpdated(): void {
+    // 2. 在宿主完成真實 DOM 寫入與 updated 執行後計算總耗時
+    if (this._renderStartTime > 0) {
+      this.lastRenderDuration = performance.now() - this._renderStartTime;
+      this._renderStartTime = 0;
+
+      // 3. 性能閾值告警（若渲染超過 16.6ms 掉幀線）
+      if (this.lastRenderDuration > 16.6) {
+        console.warn(
+          `[Performance Warning] <${this._componentName}> render pipeline took ${this.lastRenderDuration.toFixed(2)}ms (Exceeded 1 frame budget)`
+        );
+      }
+    }
+  }
+
+  hostDisconnected(): void {
+    this._renderStartTime = 0;
+  }
+}
+```
+
+##### 宿主組件集成
+
+```typescript
+import { LitElement, html, property } from 'lit';
+import { LifecycleProfilerController } from './lifecycle-profiler-controller.js';
+
+export class HeavyDataGrid extends LitElement {
+  @property({ type: Array })
+  accessor rows: string[] = [];
+
+  // 自動掛載性能審計切面
+  private _profiler = new LifecycleProfilerController(this);
+
+  override render() {
+    return html`
+      <div class="grid">
+        ${this.rows.map((row) => html`<div class="row">${row}</div>`)}
+      </div>
+    `;
+  }
+}
+```
+
+在此拓撲中，`LifecycleProfilerController` 無需侵入 `HeavyDataGrid` 的 `render` 函數或覆寫 `updated` 鉤子，純粹依賴 `hostUpdate` $\rightarrow$ `hostUpdated` 的環繞執行模型，即可精確捕獲包括宿主模板求值、lit-html DOM 差量寫入以及宿主內部 `updated` 執行的全鏈條耗時。
+
+### 自治式資源管理與 hostDisconnected 內存防禦
+
+在基於組件的前端架構中，內存洩漏的最高發場景是「組件已被移出 DOM 樹並解除外部引用，但內部註冊的全局事件監聽器、定時器或外部長連接訂閱未被釋放，導致 V8 垃圾回收器（GC）無法回收組件及其關聯的整個 DOM 子樹」。
+
+Lit 3 的 `ReactiveController` 確立了**自治式資源管理（Autonomous Resource Management）**原則：宿主組件無需知曉切面內部的資源分配細節，控制器必須在 `hostDisconnected` 鉤子中承擔 100% 的自我清理責任。
+
+#### 1. 控制器自治原則與對稱生命週期模型
+
+控制器的生命週期設計必須嚴格遵循**對稱性（Symmetry）**：
+
+* 建立（Acquire）：在 `hostConnected()` 中分配外部資源、訂閱數據流或綁定原生事件。
+* 銷毀（Release）：在 `hostDisconnected()` 中精準解除所有在 `hostConnected()` 中創建的引用與監聽。
+
+這種對稱設計確保了組件無論經歷多少次 DOM 節點漂移（如虛擬列表滾動或標籤頁切換），資源的申請與釋放始終處於嚴格閉環。
+
+#### 2. 核心內存洩漏向量與防禦矩陣
+
+| 資源類型                                               | 未釋放時的故障機制                                                          | `hostDisconnected` 防禦操作                              |
+| :----------------------------------------------------- | :-------------------------------------------------------------------------- | :------------------------------------------------------- |
+| **全局 DOM 事件** (`window` / `document`)              | 全局對象持有控制器閉包，控制器持有宿主 `this`，導致整棵宿主 DOM 樹無法被 GC | 調用 `removeEventListener` 解綁具名函數指針              |
+| **瀏覽器 Observer 實例** (`Resize` / `Intersection`)   | Observer 內部持有宿主 DOM 節點指針，持續觸發不可見的排版回調                | 調用 `observer.disconnect()` 並重置實例引用為 `null`     |
+| **外部 Pub/Sub 與 RxJS 數據流**                        | EventBus 或 Observable Subject 常駐堆內存，向已卸載組件持續推送數據         | 調用 `subscription.unsubscribe()` 或向信號流發送完成信號 |
+| **異步循環** (`setInterval` / `requestAnimationFrame`) | 定時器線程持續佔用事件循環微任務/宏任務資源                                 | 調用 `clearInterval` 或 `cancelAnimationFrame`           |
+
+#### 3. 自治式切面實戰：全局事件與訂閱的安全封裝
+
+以下展示一個高可靠的全局鍵盤快捷鍵控制器（`GlobalKeyboardShortcutController`），演示完全自治的內存防禦實現：
+
+```typescript
+import { ReactiveController, ReactiveControllerHost } from 'lit';
+
+export interface ShortcutConfig {
+  key: string;
+  ctrlKey?: boolean;
+  altKey?: boolean;
+  shiftKey?: boolean;
+  callback: (event: KeyboardEvent) => void;
+}
+
+export class GlobalKeyboardShortcutController implements ReactiveController {
+  private _host: ReactiveControllerHost;
+  private _config: ShortcutConfig;
+
+  constructor(host: ReactiveControllerHost, config: ShortcutConfig) {
+    this._host = host;
+    this._config = config;
+    this._host.addController(this);
+  }
+
+  // 1. 生命週期建立：組件掛載時精準綁定全局監聽
+  hostConnected(): void {
+    window.addEventListener('keydown', this._handleKeyDown);
+  }
+
+  // 2. 生命週期銷毀：組件卸載時自治清理，解除全局引用
+  hostDisconnected(): void {
+    window.removeEventListener('keydown', this._handleKeyDown);
+  }
+
+  // 使用箭頭函數綁定 this，同時作為 removeEventListener 的精確引用指針
+  private _handleKeyDown = (event: KeyboardEvent): void => {
+    const isKeyMatch = event.key.toLowerCase() === this._config.key.toLowerCase();
+    const isCtrlMatch = !!this._config.ctrlKey === (event.ctrlKey || event.metaKey);
+    const isAltMatch = !!this._config.altKey === event.altKey;
+    const isShiftMatch = !!this._config.shiftKey === event.shiftKey;
+
+    if (isKeyMatch && isCtrlMatch && isAltMatch && isShiftMatch) {
+      this._config.callback(event);
+      // 若回調可能引發視圖變更，調度宿主重繪
+      this._host.requestUpdate();
+    }
+  };
+}
+```
+
+##### 宿主組件消費範式
+
+```typescript
+import { LitElement, html } from 'lit';
+import { GlobalKeyboardShortcutController } from './global-shortcut-controller.js';
+
+export class ModalDialog extends LitElement {
+  // 宿主僅需聲明控制器，完全無需在自身的 disconnectedCallback 中編寫任何清理代碼
+  private _escapeHandler = new GlobalKeyboardShortcutController(this, {
+    key: 'Escape',
+    callback: () => this._handleClose(),
+  });
+
+  private _handleClose() {
+    this.dispatchEvent(new CustomEvent('close'));
+  }
+
+  override render() {
+    return html`<div class="modal">Press ESC to dismiss.</div>`;
+  }
+}
+```
+
+通過將清理責任完全下放至控制器的 `hostDisconnected`，系統杜絕了人為遺漏解綁的可能性，確保大型 Web Components 應用在高頻卸載與重建時的內存穩定性。
+
+### Task API 響應式集成與異步競態消除
+
+在富交互前端應用中，異步數據加載（如遠端 API 請求、動態模塊解析）與組件響應式生命週期的協同極具挑戰。
+
+當組件的輸入參數高頻變更時（如用戶在搜索框快速鍵入或頻繁切換分頁），樸素的 `async/await` 調用極易引發**異步競態條件（Race Conditions）**：較早發起但響應緩慢的舊請求，可能在較晚發起的新請求之後返回，從而用過期的陳舊數據覆蓋最新的視圖狀態。
+
+Lit 官方提供的 `@lit/task`（Task API）通過將異步任務封裝為標準的 `ReactiveController`，在底層實現了自動依賴追蹤、內置狀態機流轉與原生競態消除。
+
+#### 1. 異步數據加載的架構痛點
+
+若由組件手動管理異步請求，往往需要維護大量脆弱的樣板代碼：
+
+* 狀態分散：手動定義 `isLoading`、`error`、`data` 等多個 `@state` 屬性。
+* 競態漏洞：缺乏中止先前請求的機制，舊請求落地時無差別寫入狀態。
+* 生命週期洩漏：組件卸載後，未決的 Promise 依然嘗試更新組件，引發控制台報錯與內存洩漏。
+
+#### 2. Task API 狀態機模型與切面封裝
+
+`Task` 類實現了 `ReactiveController` 接口。它在內部構建了一個嚴格的四態有限狀態機（Finite State Machine, FSM）：
+
+```typescript
+export const enum TaskStatus {
+  INITIAL = 0,
+  PENDING = 1,
+  COMPLETE = 2,
+  ERROR = 3,
+}
+```
+
+##### 狀態機流轉矩陣
+
+| 當前狀態     | 觸發動作                    | 次態         | 執行副作用與渲染表現                                                |
+| :----------- | :-------------------------- | :----------- | :------------------------------------------------------------------ |
+| **INITIAL**  | 首次連接或依賴項變更        | **PENDING**  | 創建全新 `AbortController`，觸發 `host.requestUpdate()`，展示加載態 |
+| **PENDING**  | 異步任務成功 Resolve        | **COMPLETE** | 存儲返回數據，觸發 `host.requestUpdate()`，渲染成功視圖             |
+| **PENDING**  | 異步任務 Reject 或拋出異常  | **ERROR**    | 捕獲 Error 對象，觸發 `host.requestUpdate()`，渲染降級錯誤視圖      |
+| **PENDING**  | 依賴項再次發生突變          | **PENDING**  | **同步調用舊任務的 `abort()`**，重置內部定時器，重新執行異步函數    |
+| **任意狀態** | 組件觸發 `hostDisconnected` | 不變         | **同步中止正在進行的異步任務**，切斷後續生命週期調度                |
+
+#### 3. 依賴追蹤與自動競態消除機制
+
+`Task` 消除競態的核心依賴於其對 `args`（依賴參數）的切面攔截與 `AbortController` 聯動機制。
+
+##### 競態消除執行鏈條
+
+1. 切面攔截：在宿主即將渲染前的 `hostUpdate()` 階段，`Task` 會執行 `args()` 函數獲取當前依賴數組。
+2. 淺層比對：將新依賴數組與上一輪緩存的數組進行淺層全等比對（Shallow Equality Check）。
+3. 舊任務熔斷：若依賴發生變更且當前存在尚未完成的在途任務，`Task` 立即調用當前 `AbortController.abort()`，向正在運行的 Fetch 請求發出中斷信號，並直接將其 Promise 標記為失效。
+4. 新任務派發：分配全新的 `AbortController`，將其 `signal` 作為第二個參數注入到用戶定義的 `task` 執行函數中，隨後自動將狀態切換為 `TaskStatus.PENDING`。
+5. 視圖同步：調用 `this.host.requestUpdate()`，驅動宿主進入渲染。
+
+##### 手動管理 vs Task API 架構對比
+
+| 維度             | 手動管理 (Naive Approach)                            | Task API (`@lit/task`)                                     |
+| :--------------- | :--------------------------------------------------- | :--------------------------------------------------------- |
+| **競態消除**     | 需手動比對 Request ID 或手動維護 AbortController     | **底層自動熔斷舊請求，只認可最新發起的任務**               |
+| **生命週期清理** | 需在 `disconnectedCallback` 中逐一手動調用 `abort()` | **由 `hostDisconnected` 自動自治清理**                     |
+| **模板模式匹配** | 模板中充斥繁瑣的 `if-else` 或三元表達式              | **提供聲明式 `task.render()` 模式匹配函數**                |
+| **依賴響應性**   | 需在 `updated(changedProperties)` 中手動編寫多個守衛 | **聲明式 `args: () => [this.propA, this.propB]` 自動監聽** |
+
+#### 4. 生產級聲明式異步渲染實戰
+
+以下展示如何在用戶搜索組件中使用 `Task` 實現具備防禦性、自動取消在途請求與模式匹配渲染的架構：
+
+```typescript
+import { LitElement, html, css } from 'lit';
+import { property } from 'lit/decorators.js';
+import { Task } from '@lit/task';
+
+interface UserData {
+  id: string;
+  name: string;
+  email: string;
+}
+
+export class UserSearchElement extends LitElement {
+  static override styles = css`
+    :host { display: block; font-family: sans-serif; }
+    .status-box { padding: 12px; border-radius: 4px; }
+    .pending { background-color: #f0f0f0; }
+    .error { background-color: #ffebee; color: #c62828; }
+    .complete { background-color: #e8f5e9; }
+  `;
+
+  // 響應式輸入屬性：其變更將自動重啟 Task
+  @property({ type: String })
+  accessor queryUserId = '';
+
+  /**
+   * 聲明式 Task 實例化
+   * 自動註冊至宿主生命週期
+   */
+  private _fetchUserTask = new Task<[string], UserData>(
+    this,
+    {
+      // 1. 定義異步執行體：自動注入 signal 用於原生中斷
+      task: async ([userId], { signal }) => {
+        if (!userId.trim()) {
+          throw new Error('User ID cannot be empty');
+        }
+
+        const response = await fetch(`https://api.example.com/users/${userId}`, {
+          signal,
+        });
+
+        if (!response.ok) {
+          throw new Error(`Failed to load user: ${response.statusText}`);
+        }
+
+        return (await response.json()) as UserData;
+      },
+      // 2. 聲明依賴項：當 queryUserId 變更時自動觸發重新執行
+      args: () => [this.queryUserId],
+    }
+  );
+
+  override render() {
+    return html`
+      <div class="search-container">
+        <label>
+          Search User ID:
+          <input
+            type="text"
+            .value=${this.queryUserId}
+            @input=${(e: InputEvent) =>
+              (this.queryUserId = (e.target as HTMLInputElement).value)}
+          />
+        </label>
+
+        <div class="result-area">
+          ${this._fetchUserTask.render({
+            // 狀態 0：初始未就緒
+            initial: () => html`<p>Please enter a User ID to start searching.</p>`,
+            // 狀態 1：請求加載中（高頻輸入時舊請求自動 abort，始終保持最新 pending）
+            pending: () => html`<div class="status-box pending">Fetching user profile...</div>`,
+            // 狀態 2：請求成功，獲得強類型 user 數據
+            complete: (user) => html`
+              <div class="status-box complete">
+                <h4>${user.name}</h4>
+                <p>Email: ${user.email}</p>
+              </div>
+            `,
+            // 狀態 3：請求失敗或業務異常
+            error: (err) => html`
+              <div class="status-box error">
+                <p>Error: ${(err as Error).message}</p>
+              </div>
+            `,
+          })}
+        </div>
+      </div>
+    `;
+  }
+}
+```
+
+在此架構中，開發者完全脫離了手動管理加載布爾值與異常捕獲的傳統心智負擔。`Task` 切面自動監聽 `queryUserId`，在用戶連續輸入時以微秒級速度熔斷無效的舊網絡請求，並保證組件視圖始終與最新的數據就緒狀態嚴格收斂。
+
+### 異步指令 AsyncDirective 連接狀態與宿主喚醒機制
+
+在 Lit 3 的模板體系中，除了組件級的響應式更新與控制器切面外，模板內部的每個動態插值槽位（Part）也可以具備獨立的生命週期。
+
+標準的 `Directive`（指令）是純同步的，僅在組件 `render()` 時計算並返回 DOM 內容。而 `AsyncDirective`（異步指令）則允許槽位脫離組件的主更新循環，在未來的任意異步時間點**直接將數據靶向推送（Push）至特定的 DOM 槽位，而完全無需觸發宿主組件的全量重新渲染**。
+
+#### 1. 異步槽位更新架構：超越全量 Diff
+
+在常規響應式更新中，若某個微小節點（如實時更新的「秒級相對時間戳」）發生變化，通常需要修改組件的 `@state`，進而驅動宿主組件重新執行 `render()` 並比對模板中的所有槽位。
+
+`AsyncDirective` 徹底打破了這一限制：
+
+* 宿主非感知：組件模板僅聲明指令佔位符，指令內部自行持有底層 `Part`（如 `ChildPart` 或 `AttributePart`）的直接指針。
+* 靶向 DOM 突變：當異步數據到達時，指令調用 `this.setValue(newValue)`。`lit-html` 會**直接修改該槽位對應的真實 DOM 節點（如更新單個 TextNode 的 `node.data` 或單個 Element 的屬性）**，完全繞過宿主的 `shouldUpdate` $\rightarrow$ `render` $\rightarrow$ `updated` 更新管線。
+
+#### 2. setValue 的底層靶向更新機制
+
+`AsyncDirective` 繼承自 `Directive` 基類，並注入了異步推送能力：
+
+```typescript
+// AsyncDirective 核心架構能力示意
+export abstract class AsyncDirective extends Directive {
+  // 當前槽位是否處於已連接到 DOM 樹的狀態
+  readonly isConnected: boolean;
+
+  // 向關聯的 DOM Part 靶向提交新值
+  setValue(value: unknown): void;
+
+  // 當宿主元素或包含該指令的 DOM 樹脫離文檔時觸發
+  disconnected(): void;
+
+  // 當宿主元素或包含該指令的 DOM 樹重新插入文檔時觸發
+  reconnected(): void;
+}
+```
+
+##### setValue 執行特徵
+
+* 零 Diff 開銷：不會生成新的 `TemplateResult`，不遍歷組件內部的其他靜態或動態節點。
+* 異步安全：在調用 `setValue()` 之前，Lit 會在底層自動校驗 `this.isConnected`。若組件已斷開連接，該操作會被安全掛起或忽略，防止向游離節點寫入無效狀態。
+
+#### 3. AsyncDirective 連接狀態機與生命週期
+
+與原生 Custom Elements 類似，`AsyncDirective` 具備完整的連接感知能力。當宿主組件在 DOM 中被移動、隱藏或卸載時，Lit 的指令管理器會自動沿著 DOM 樹向下廣播連接狀態事件。
+
+##### 狀態流轉時序
+
+1. 初始掛載：指令在模板首次求值時被實例化，執行 `render()` 或 `update()`，`isConnected` 變為 `true`。
+2. 宿主斷開連接：當包含該指令的宿主組件觸發 `disconnectedCallback` 時，Lit 自動調用指令的 `disconnected()` 鉤子。
+   * 防禦要求：指令必須在此處暫停定時器、中斷 Fetch 請求或取消 WebSocket / Observable 訂閱。
+3. 宿主重新掛載：當宿主重新觸發 `connectedCallback` 時，Lit 自動調用指令的 `reconnected()` 鉤子。
+   * 恢復機制：指令應在此處重新建立訂閱或重啟輪詢，並推送最新數據。
+
+#### 4. ReactiveController 與 AsyncDirective 的選型決策
+
+兩者均能實現邏輯複用與異步協同，但其架構定位與性能特徵截然不同：
+
+| 特性維度         | ReactiveController (響應式控制器)                        | AsyncDirective (異步指令)                                           |
+| :--------------- | :------------------------------------------------------- | :------------------------------------------------------------------ |
+| **綁定目標**     | 宿主組件實例 (`ReactiveControllerHost`)                  | 模板內部的特定 DOM 槽位 (`Part`)                                    |
+| **更新影響範圍** | **組件級**：調用 `host.requestUpdate()` 觸發宿主全量重繪 | **節點級**：調用 `this.setValue()` 僅修改單個 TextNode 或 Attribute |
+| **架構關注點**   | 組件級狀態管理、外部數據源同步、原生生命週期代理         | 局部文本格式化、微粒度數據流推送、特定節點的輕量裝飾                |
+| **DOM 訪問能力** | 可訪問整個組件的 `renderRoot` 及所有內部節點             | 嚴格受限於當前所綁定的單個 DOM `Part`                               |
+
+#### 5. 生產級異步指令實戰：實時相對時間流（TimeAgoDirective）
+
+以下展示一個高頻更新的相對時間指令（如顯示「3 秒前」、「1 分鐘前」）。該指令獨立運行定時器，靶向更新時間文本，完全不觸發宿主組件的重繪：
+
+```typescript
+import { Directive, DirectiveParameters, PartInfo, PartType, directive } from 'lit/directive.js';
+import { AsyncDirective } from 'lit/async-directive.js';
+
+class TimeAgoDirective extends AsyncDirective {
+  private _targetTimestamp = 0;
+  private _timerId: number | null = null;
+
+  constructor(partInfo: PartInfo) {
+    super(partInfo);
+    // 嚴格校驗：該指令僅允許綁定在子節點文本插槽中
+    if (partInfo.type !== PartType.CHILD) {
+      throw new Error('TimeAgoDirective can only be used in child expressions: ${timeAgo(timestamp)}');
+    }
+  }
+
+  /**
+   * 模板初次求值或參數變更時同步調用
+   */
+  render(timestamp: number): string {
+    this._targetTimestamp = timestamp;
+
+    // 處於連接狀態時啟動高頻輪詢定時器
+    if (this.isConnected) {
+      this._startTimer();
+    }
+
+    return this._formatRelativeTime();
+  }
+
+  /**
+   * 宿主或 DOM 樹斷開時觸發：自治暫停定時器，防禦內存洩漏
+   */
+  override disconnected(): void {
+    this._stopTimer();
+  }
+
+  /**
+   * 宿主重新插入 DOM 時觸發：自動重啟定時器並刷新最新視圖
+   */
+  override reconnected(): void {
+    this._startTimer();
+    // 重新連接時立即靶向推送一次最新時間
+    this.setValue(this._formatRelativeTime());
+  }
+
+  private _startTimer() {
+    this._stopTimer();
+    // 每秒執行一次靶向更新
+    this._timerId = window.setInterval(() => {
+      // 核心：直接向單個 Part 寫入新字符串，宿主組件完全不經歷 render 流程
+      this.setValue(this._formatRelativeTime());
+    }, 1000);
+  }
+
+  private _stopTimer() {
+    if (this._timerId !== null) {
+      clearInterval(this._timerId);
+      this._timerId = null;
+    }
+  }
+
+  private _formatRelativeTime(): string {
+    const diffSeconds = Math.floor((Date.now() - this._targetTimestamp) / 1000);
+    if (diffSeconds < 5) return 'Just now';
+    if (diffSeconds < 60) return `${diffSeconds} seconds ago`;
+    const diffMinutes = Math.floor(diffSeconds / 60);
+    return `${diffMinutes} minutes ago`;
+  }
+}
+
+// 導出工廠函數
+export const timeAgo = directive(TimeAgoDirective);
+```
+
+##### 宿主組件消費範式
+
+```typescript
+import { LitElement, html } from 'lit';
+import { property } from 'lit/decorators.js';
+import { timeAgo } from './time-ago-directive.js';
+
+export class ActivityFeedItem extends LitElement {
+  @property({ type: Number })
+  accessor createdAt = Date.now() - 15000;
+
+  @property({ type: String })
+  accessor title = 'System Deployment';
+
+  override render() {
+    // 當 timeAgo 指令每秒調用 setValue() 時，
+    // ActivityFeedItem 不會觸發 willUpdate/render/updated，
+    // 僅有 <span> 內部的 TextNode 內容發生物理改變。
+    return html`
+      <div class="feed-item">
+        <strong>${this.title}</strong>
+        <span class="timestamp">${timeAgo(this.createdAt)}</span>
+      </div>
+    `;
+  }
+}
+```
+
+通過利用 `AsyncDirective` 的 `setValue` 靶向突變機制與 `disconnected` / `reconnected` 生命週期感知能力，架構師能夠在不增加組件渲染管線負擔的前提下，實現極致性能的局部高頻動態渲染。
+
+## 組件樹拓撲與 Slot 投影時序（生命週期的縱向交錯）
+
+### HTML 靜態解析與 JavaScript 動態插入時序差異
+
+在 Web Components 與 Lit 3 的生命週期體系中，組件的初始化時序並非一成不變，而是高度依賴於**瀏覽器引擎構建 DOM 樹的路徑**。
+
+組件實例化主要存在兩條完全不同的物理路徑：**瀏覽器流式 HTML 靜態解析路徑（HTML Parser Pathway）** 與 **JavaScript 編程動態插入路徑（Dynamic DOM Insertion Pathway）**。兩者在子節點存在性、屬性賦值順序以及元素升級（Element Upgrade）時機上存在顯著的時序差異。
+
+若在生命週期設計中忽視這種差異，組件將在單元測試（通常基於 JS 動態構造）中運行良好，但在真實服務端渲染或純 HTML 頁面加載時引發嚴重的運行時時序崩潰。
+
+#### 1. 雙重實例化路徑與瀏覽器引擎行為
+
+##### 路徑 A：HTML Parser 流式靜態解析（自上而下 Top-Down）
+
+當瀏覽器從網絡流加載原始 HTML 文本時，HTML 解析器自上而下逐行構建 DOM 樹：
+
+1. 遇到父標籤 `<parent-element>`：解析器實例化父組件，執行 `constructor()`。
+2. 立即掛載父節點：解析器將父節點插入未完成的 DOM 樹，**立即同步觸發父組件的 `connectedCallback()`**。
+3. **此時關鍵邊界**：解析器尚未讀取到 `<parent-element>` 內部的子標籤。在父組件的 `connectedCallback` 執行時，**其 Light DOM 子節點物理上根本不存在（`this.childNodes.length === 0`）**。
+4. 繼續向下解析：解析器逐一解析內部子標籤 `<child-element>`，實例化子節點並觸發子節點的 `connectedCallback()`。
+5. 閉合父標籤 `</parent-element>`：解析器完成子樹構建。
+
+##### 路徑 B：JavaScript 編程動態構造（程序化裝配）
+
+當通過 JavaScript 代碼或現代 SPA 渲染引擎操作 DOM 時，構造順序通常由代碼決定（如自底向上裝配）：
+
+```typescript
+// JS 動態裝配模式
+const parent = document.createElement('parent-element');
+const child = document.createElement('child-element');
+parent.appendChild(child); // 子節點已預先掛載至父節點內部
+document.body.appendChild(parent); // 同步觸發 parent 的 connectedCallback
+```
+
+在此路徑下，當父組件觸發 `connectedCallback()` 時，**其 Light DOM 子節點已經預先存在於內存節點樹中（`this.childNodes.length > 0`）**。
+
+#### 2. 解析時序對比矩陣與子節點可見性陷阱
+
+##### 兩種路徑下的生命週期環境狀態比對
+
+| 觀察維度                                      | HTML Parser 靜態解析路徑                                          | JavaScript 動態插入路徑                                           |
+| :-------------------------------------------- | :---------------------------------------------------------------- | :---------------------------------------------------------------- |
+| **`connectedCallback` 時的 Light DOM 子節點** | **絕對為空**（子標籤尚未被解析器讀取）                            | **可能已完整存在**（取決於 JS 裝配順序）                          |
+| **屬性 (Attribute) 初始化時機**               | 構造時已存在於 HTML 標籤上的 Attribute 會在連接前解析完畢         | 往往先調用 `createElement`，再調用 `setAttribute` 或設置 Property |
+| **自定義元素升級時序**                        | 若 JS 腳本後置加載，元素經歷「未升級 $\rightarrow$ 升級」狀態突變 | 註冊完成後創建，直接以完整升級類實例化                            |
+| **安全檢查子節點的最早生命週期**              | **`firstUpdated()` 或 `slotchange` 事件監聽**                     | `connectedCallback()`（但不可移植）                               |
+
+##### 典型架構陷阱：在 connectedCallback 中過早讀取 Light DOM
+
+```typescript
+import { LitElement, html } from 'lit';
+
+export class InsecureAccordion extends LitElement {
+  override connectedCallback() {
+    super.connectedCallback();
+
+    // 致命架構錯誤：
+    // 若通過 HTML 靜態解析加載，this.children 必然為空！
+    // 代碼將無法獲取任何子項目，導致初始化邏輯丟失。
+    const items = Array.from(this.children);
+    this._initializeItems(items); // 在 HTML 靜態解析時獲取到 []
+  }
+
+  private _initializeItems(items: Element[]) {
+    // 處理子項目...
+  }
+}
+```
+
+#### 3. 自定義元素升級（Upgrade）時序與屬性覆蓋
+
+在生產環境中，JavaScript 腳本通常採用 `defer` 或 `async` 異步加載。這意味著 HTML 解析器在遇到自定義元素標籤時，`customElements.define` 尚未執行。
+
+##### 升級時序鏈條
+
+1. 解析器生成未升級的 `HTMLUnknownElement` 或 `HTMLElement` 原生節點，並寫入 DOM 樹。
+2. 開發者或框架代碼可能在此時通過 JavaScript 訪問了該節點，並直接對其賦值：`element.myProperty = 'value'`。
+3. 腳本加載完成，執行 `customElements.define('my-element', MyElement)`，瀏覽器觸發**元素升級（Upgrade）**。
+4. 執行 `MyElement` 構造函數與原型鏈替換。
+
+##### 實例字段覆蓋原型 Getter/Setter 陷阱
+
+在升級過程中，如果外部代碼在組件升級前就為實例賦予了自持屬性（Own Property），該屬性將阻斷 Lit 在類原型上定義的響應式 Getter/Setter。
+
+Lit 3 在 `ReactiveElement` 底層構造函數中專門實施了**屬性清理與再捕獲機制（Property Stamping Defense）**：
+
+```typescript
+// Lit 內部升級防禦邏輯示意
+protected _enableProperties() {
+  for (const [prop] of (this.constructor as typeof ReactiveElement).elementProperties) {
+    if (this.hasOwnProperty(prop)) {
+      // 捕獲升級前外部代碼直接賦在實例上的值
+      const value = (this as Record<PropertyKey, unknown>)[prop];
+      // 刪除實例上的同名自持屬性，暴露原型上的 Getter/Setter
+      delete (this as Record<PropertyKey, unknown>)[prop];
+      // 通過 Setter 重新賦值，激活 requestUpdate 響應式追蹤
+      (this as Record<PropertyKey, unknown>)[prop] = value;
+    }
+  }
+}
+```
+
+#### 4. 時序差異防禦架構與最佳實踐
+
+為了確保組件在 HTML 靜態解析與 JS 動態裝配兩種場景下具備 100% 一致的表現，必須建立以下防禦架構：
+
+##### 規則 1：Light DOM 子節點依賴轉向 Slot 分發機制
+
+嚴禁在任何生命週期鉤子中假設 `this.children` 是靜態不變的。依賴 Light DOM 內容的組件應全面轉向 `<slot>` 標籤，並通過 `slotchange` 事件監聽真實節點的分發落地：
+
+```typescript
+import { LitElement, html } from 'lit';
+
+export class RobustTabs extends LitElement {
+  private _handleSlotChange(e: Event) {
+    const slot = e.target as HTMLSlotElement;
+    // 不受解析路徑影響，當節點物理落地並分發時精準觸發
+    const assignedElements = slot.assignedElements({ flatten: true });
+    this._rebuildTabs(assignedElements);
+  }
+
+  private _rebuildTabs(tabs: Element[]) {
+    // 確定性處理子節點
+  }
+
+  override render() {
+    return html`
+      <div class="tabs-header"></div>
+      <div class="tabs-body">
+        <slot @slotchange=${this._handleSlotChange}></slot>
+      </div>
+    `;
+  }
+}
+```
+
+##### 規則 2：規避單元測試假象
+
+在編寫單元測試時，測試框架（如 `@open-wc/testing`）的 `fixture()` 默認通過 JS 動態構建完整的 DOM 子樹並一次性插入文檔，這會掩蓋 HTML 靜態解析時「`connectedCallback` 中子節點為空」的真實缺陷。
+
+在架構設計中，必須始終以「最嚴苛的 HTML 解析時序」為基準來設計生命週期鉤子的依賴關係。
+
+### 父子組件微任務交錯與生命週期執行拓撲
+
+在傳統虛擬 DOM 框架（如 React）中，組件樹的渲染通常是單一線程內「自頂向下、同步遞歸深度優先遍歷（DFS）」的過程。
+
+而 Lit 3 的架構模型本質上是**分散式自治狀態機集合（Decentralized Reactive Actors）**：樹拓撲中的每一個自定義元素都是一個擁有獨立微任務調度時鐘（Microtask Clock）的自治實體。
+
+當多個 Lit 組件相互嵌套並進行「數據下行（Data Down）」與「事件上行（Events Up）」交互時，父子組件的生命週期鉤子與微任務隊列會發生複雜的交錯。深入理解這一執行拓撲，是防禦時序競態與狀態不一致的核心前提。
+
+#### 1. 樹拓撲調度模型：同步遍歷 vs 異步微任務級聯
+
+| 特性維度         | 傳統虛擬 DOM 體系 (如 React)                     | Lit 3 響應式組件樹拓撲                                            |
+| :--------------- | :----------------------------------------------- | :---------------------------------------------------------------- |
+| **執行調度核心** | 單一全局 Reconciler 統一調度整棵 VNode 樹        | **每個 Custom Element 獨立持有 `requestUpdate` 與微任務**         |
+| **渲染執行序**   | 父組件渲染完成前，必然已同步執行完所有子組件渲染 | **父組件渲染完成時，子組件的渲染微任務可能才剛剛入隊**            |
+| **屬性傳遞機制** | 函數調用參數（Props）同步向下傳遞                | **模板引擎通過 DOM Property Setter 觸發子組件的 `requestUpdate`** |
+| **就緒判定**     | 頂層組件 Effect 觸發時全樹已就緒                 | **父組件 `updated` 觸發時，子組件內部 DOM 往往尚未生成**          |
+
+#### 2. 初次掛載與渲染時態的完整拓撲交錯
+
+當包含子組件的父組件初次插入 DOM 樹時，瀏覽器原生 Custom Elements 鉤子與 Lit 內部的微任務隊列會經歷如下交錯執行流程：
+
+##### 初次掛載拓撲時序追蹤表
+
+| 時序節點           | 執行主體 | 具體執行操作                                         | 底層微任務隊列與 DOM 狀態                                              |
+| :----------------- | :------- | :--------------------------------------------------- | :--------------------------------------------------------------------- |
+| **T0 (同步)**      | 父組件   | `Parent.constructor()`                               | 父組件內存實例化                                                       |
+| **T1 (同步)**      | 父組件   | `Parent.connectedCallback()`                         | 父組件掛載至 DOM，**將父組件 `performUpdate` 註入微任務隊列 (Task 1)** |
+| **T2 (同步)**      | 主線程   | 同步執行棧清空                                       | **開始執行微任務隊列 Task 1 (Parent)**                                 |
+| **T3 (微任務 1)**  | 父組件   | `Parent.shouldUpdate()` $\rightarrow$ `willUpdate()` | 父組件計算初始派生狀態                                                 |
+| **T4 (微任務 1)**  | 父組件   | `Parent.render()` $\rightarrow$ 寫入 DOM             | `lit-html` 生成 `<child-element>` 物理標籤並寫入屬性                   |
+| **T5 (微任務 1)**  | 子組件   | `Child.constructor()`                                | 子組件物理節點生成，同步實例化                                         |
+| **T6 (微任務 1)**  | 子組件   | `Child.connectedCallback()`                          | 子組件接入 DOM，**將子組件 `performUpdate` 註入微任務隊列 (Task 2)**   |
+| **T7 (微任務 1)**  | 父組件   | `Parent.firstUpdated()` $\rightarrow$ `updated()`    | **父組件宣告渲染完畢！但此時子組件僅為空殼，Task 2 仍在隊列中**        |
+| **T8 (微任務 1)**  | 父組件   | `resolve(Parent.updateComplete)`                     | 父組件的異步就緒鎖解鎖                                                 |
+| **T9 (微任務 2)**  | 主線程   | Task 1 結束，取出 Task 2 (Child)                     | **開始執行微任務隊列 Task 2 (Child)**                                  |
+| **T10 (微任務 2)** | 子組件   | `Child.shouldUpdate()` $\rightarrow$ `willUpdate()`  | 子組件計算自身派生狀態                                                 |
+| **T11 (微任務 2)** | 子組件   | `Child.render()` $\rightarrow$ 寫入 DOM              | 子組件生成自身的內部 Shadow DOM                                        |
+| **T12 (微任務 2)** | 子組件   | `Child.firstUpdated()` $\rightarrow$ `updated()`     | **子組件內部真實 DOM 正式落地完成**                                    |
+| **T13 (微任務 2)** | 子組件   | `resolve(Child.updateComplete)`                      | 子組件的異步就緒鎖解鎖                                                 |
+
+##### 核心結論
+
+在父組件的 `firstUpdated` 或 `updated` 執行時，**子組件自身內部的 Shadow DOM 尚未開始渲染（處於微任務隊列等待態）**。若父組件此時嘗試跨越邊界訪問子組件內部的 DOM 結構，必然遭遇 `null` 或未完全初始化的時序陷阱。
+
+#### 3. 數據下行（Data Down）與級聯微任務延遲
+
+在應用運行期間，當父組件狀態變更並通過屬性綁定向下傳遞時，微任務會產生「級聯推遲效應」（Cascading Microtask Delay）。
+
+```typescript
+// 父組件模板
+render() {
+  return html`<child-view .userData=${this.currentUser}></child-view>`;
+}
+```
+
+##### 級聯更新流轉鏈條
+
+1. 父組件狀態變更：外部代碼修改 `parent.currentUser = newUser`，父組件註冊微任務 `Tick N`。
+2. 父組件微任務執行（Tick N）：
+   * 進入 `Parent.performUpdate()`。
+   * 執行 `Parent.render()`，`lit-html` 發現 `.userData` 綁定值改變，調用 `childView.userData = newUser`。
+3. 子組件 Setter 攔截：
+   * 子組件觸發 `requestUpdate('userData', oldVal)`。
+   * 由於子組件當前處於空閒態（`isUpdatePending === false`），子組件向微任務隊列追加一個新的任務 `Tick N+1`。
+4. 父組件渲染結束（Tick N）：
+   * 父組件執行 `updated()`，其 `updateComplete` 成功 Resolve。
+5. 子組件微任務執行（Tick N+1）：
+   * 在下一個微任務 Tick 中，`childView.performUpdate()` 正式執行並更新子組件的視圖。
+
+這表明：**在 Lit 體系中，父組件向下傳遞數據引發的子組件更新，天然比父組件自身的更新滯後一個微任務週期（1 Microtask Tick Latency）**。
+
+#### 4. 事件上行（Events Up）與狀態振盪防禦
+
+當子組件內部發生用戶交互並通過 Custom Event 向上通知父組件時，生命週期流轉方向發生反轉：
+
+1. 子組件分發事件：子組件在自身交互或內部生命週期中執行 `this.dispatchEvent(new CustomEvent('change', { bubbles: true, composed: true }))`。
+2. 父組件捕獲並修改狀態：父組件監聽到事件，在其回調函數中執行 `this.parentState = event.detail`。
+3. 父組件調度渲染：父組件觸發 `requestUpdate`，微任務排期。
+4. 狀態反向注入：父組件在下一微任務中重新求值，再次將新狀態通過 Property 寫回子組件。
+
+##### 狀態振盪（State Ping-Pong）陷阱
+
+若子組件在接收到父組件的新 Property 後，又在自身的 `updated` 鉤子中無條件派發事件回傳給父組件，將構建出「`Parent.update -> Child.update -> Event -> Parent.update`」的**無限微任務振盪死循環**。
+
+##### 防禦規範
+
+* 事件派發邊界：嚴禁在組件的 `updated` 鉤子中無差別派發能引發父組件回寫狀態的事件。
+* 來源校驗：必須且只能在「用戶真實物理交互事件」（如 `click`、`input`）或「異步 I/O 完成」等明確的原發事件回調中向上派發事件。
+
+#### 5. 確定性跨層級就緒協同架構實現
+
+為了在複雜組件樹中消除微任務交錯帶來的時序不確定性，必須利用 `getUpdateComplete` 與 Promise 聚合機制，實現確定性的樹就緒控制：
+
+```typescript
+import { LitElement, html, css } from 'lit';
+import { query } from 'lit/decorators.js';
+
+// ================= 子組件實現 =================
+export class ChildPanelComponent extends LitElement {
+  override render() {
+    return html`<div class="child-content">Child Fully Ready</div>`;
+  }
+}
+customElements.define('child-panel', ChildPanelComponent);
+
+// ================= 父組件實現 =================
+export class ParentContainerComponent extends LitElement {
+  @query('child-panel')
+  accessor childPanel!: ChildPanelComponent;
+
+  /**
+   * 覆寫 getUpdateComplete：聚合整棵子樹的異步就緒狀態
+   */
+  override async getUpdateComplete(): Promise<boolean> {
+    // 1. 等待父組件自身 performUpdate 完成（此時子組件標籤已生成並註冊微任務）
+    const parentComplete = (await super.getUpdateComplete()) as boolean;
+
+    // 2. 顯式等待子組件的微任務隊列完全消化完畢
+    if (this.childPanel) {
+      await this.childPanel.updateComplete;
+    }
+
+    return parentComplete;
+  }
+
+  override render() {
+    return html`
+      <div class="parent-box">
+        <child-panel></child-panel>
+      </div>
+    `;
+  }
+}
+customElements.define('parent-container', ParentContainerComponent);
+```
+
+##### 外部調用方的確定性消費
+
+```typescript
+// 外部代碼或自動化測試
+const container = document.createElement('parent-container') as ParentContainerComponent;
+document.body.appendChild(container);
+
+// 單次 await 直接穿透微任務級聯，確保父子整棵 DOM 樹 100% 渲染落地
+await container.updateComplete;
+
+const innerChildContent = container
+  .shadowRoot!.querySelector('child-panel')!
+  .shadowRoot!.querySelector('.child-content');
+
+console.assert(innerChildContent !== null, 'Child DOM is guaranteed to be rendered');
+```
+
+通過在架構層面洞悉父子微任務的物理排期時序，並利用 `getUpdateComplete` 實施跨層級 Promise 鏈接，開發者能夠徹底抹平分佈式組件調度帶來的異步裂隙，構建出具備高度確定性的大型 Web Components 應用。
+
+### Shadow DOM 渲染與 Slot 分發佈局時序錯位
+
+在 Web Components 架構中，`<slot>` 元素是實現視圖組合（Component Composition）的核心。然而，插槽的本質並非「節點物理搬移」，而是**視圖渲染樹上的虛擬投影（Visual Projection）**。
+
+被分發的節點（Slotted/Assigned Nodes）在物理上始終隸屬於外部宿主的 Light DOM 樹，受外部生命週期與樣式上下文管轄；而 `<slot>` 佔位標籤則存在於組件內部的 Shadow DOM 樹中。這種「雙軌並行（Dual-Track）」的樹拓撲導致組件在處理佈局測量、尺寸適配與事件協同時，極易遭遇嚴重的**生命週期時序錯位（Lifecycle Timing Mismatch）**。
+
+#### 1. Slot 投影機制與雙軌 DOM 拓撲模型
+
+理解時序錯位的前提是明確 Light DOM 與 Shadow DOM 在瀏覽器引擎中的物理與渲染分離：
+
+```
+[外部宿主 Light DOM 物理樹]                  [組件內部 Shadow DOM 物理樹]
+     ParentComponent                              CustomHostElement
+           │                                              │
+           └─► <div slot="content"> (真實節點)             └─► <div class="wrapper">
+                                                                    │
+                                                                    └─► <slot name="content">
+                                                                               │
+                                                                               ▼ (佈局引擎虛擬投影)
+                                                                    [Render Tree 渲染呈現]
+```
+
+##### 雙軌生命周期的獨立性
+
+* 外部生命週期軌道：負責創建、修改、傳遞 Light DOM 子節點的 Property/Attribute，並決定何時向子節點傳入新數據。
+* 內部生命週期軌道：負責創建 Shadow Root、解析靜態樣式、生成 `<slot>` 標籤，並基於插槽內容計算自身的佈局結構（如自適應寬高、彈性佈局容器）。
+
+這兩條軌道各自運行在獨立的微任務時鐘下，互不阻塞，從而在時序上形成了斷裂帶。
+
+#### 2. 時序錯位核心成因與佈局度量陷阱
+
+在組件開發中，最嚴重的時序陷阱發生在組件嘗試**測量被投影內容的物理尺寸（Layout Measurement）**之時。
+
+##### 陷阱一：在 firstUpdated 中直接度量 `<slot>` 標籤
+
+`<slot>` 標籤在原生 CSS 盒模型中默認表現為 `display: contents`（或無實質幾何尺寸的佔位對象）。若在 `firstUpdated` 中直接調用 `slot.getBoundingClientRect()`，獲取到的往往是全 0 的無效矩形。
+
+##### 陷阱二：被投影節點自身處於未決微任務態
+
+若外部傳入的 Light DOM 節點本身是另一個自定義元素（如 `<slotted-card>`）：
+1. 內部宿主組件完成渲染，執行 `firstUpdated()`。
+2. 宿主通過 `slot.assignedElements()` 獲取到了 `<slotted-card>` 的節點引用。
+3. **時序致命點**：此時 `<slotted-card>` 自身的微任務渲染可能尚未執行，其內部的 Shadow DOM 尚未生成，實際內容高度為 0。
+4. 宿主若在此時讀取 `<slotted-card>.offsetHeight`，將獲取到錯誤的初始高度，導致宿主自身的佈局排版（如居中對齊、高度自適應動畫）徹底錯位。
+
+##### 雙軌時序狀態對比表
+
+| 執行階段                                  | 宿主 Shadow DOM 狀態 | 被投影 Light DOM 節點狀態                    | 佈局度量安全級別              |
+| :---------------------------------------- | :------------------- | :------------------------------------------- | :---------------------------- |
+| **宿主 `connectedCallback`**              | 僅空 ShadowRoot      | 尚未解析或未關聯                             | **絕對危險 (拋異常/Null)**    |
+| **宿主 `firstUpdated`**                   | `<slot>` 標籤已生成  | 節點已關聯，但子 Custom Element 未必完成渲染 | **高危 (尺寸可能為 0)**       |
+| **`slotchange` 事件觸發**                 | `<slot>` 處於穩定態  | 分發節點物理指針已就緒                       | **中等 (需防禦內部異步渲染)** |
+| **`assignedElements` + `ResizeObserver`** | 穩定態               | 物理渲染與幾何盒模型完全落地                 | **完全安全 (標準實踐)**       |
+
+#### 3. slotchange 事件的底層觸發邊界與盲區
+
+瀏覽器原生提供了 `slotchange` 事件，用於通知組件「插槽所分配的節點列表發生了變更」。然而，該事件具備嚴格的觸發邊界與監聽盲區：
+
+##### 觸發邊界
+
+* 顯式節點增刪：外部向組件內部追加了新的 `<div slot="...">`，或移除了已有節點。
+* 節點重排序：外部改變了插槽子節點的物理順序。
+* 槽位更名：子節點的 `slot` 特性被修改，導致其被重定向到其他 `<slot>`。
+
+##### 監聽盲區（不會觸發 slotchange）
+
+* **投影節點內部內容改變**：若外部修改了已投影節點內部的文本、子元素或狀態，**`slotchange` 絕對不會觸發**。
+* **投影節點的樣式與尺寸變化**：若外部動態修改了已投影節點的 CSS Class 或寬高，**`slotchange` 絕對不會觸發**。
+* **默認內容（Fallback Content）未變動**：若插槽沒有分配任何節點而顯示默認內容，初始化時**不會**觸發 `slotchange`。
+
+#### 4. 裝飾器機制：@queryAssignedElements 與 @queryAssignedNodes
+
+Lit 3 提供了專門的裝飾器，用於簡化對投影節點的檢索：
+
+```typescript
+import { LitElement, html } from 'lit';
+import { queryAssignedElements, queryAssignedNodes } from 'lit/decorators.js';
+
+export class PanelContainer extends LitElement {
+  // 檢索分配到默認插槽的所有 Element 節點（忽略純文本空白符）
+  @queryAssignedElements({ flatten: true })
+  accessor defaultElements!: Array<HTMLElement>;
+
+  // 檢索指定名為 'header' 的插槽節點，並啟用 flatten 穿透多層嵌套插槽
+  @queryAssignedElements({ slot: 'header', flatten: true })
+  accessor headerElements!: Array<HTMLElement>;
+
+  // 檢索包含 TextNode、Comment 的所有原始節點
+  @queryAssignedNodes({ slot: 'footer' })
+  accessor footerNodes!: Array<Node>;
+}
+```
+
+##### `flatten: true` 的架構重要性
+
+在多層組件封裝中，組件 A 的插槽內容可能被進一步轉發給內部組件 B 的插槽（Slot Forwarding）：
+* `flatten: false`（默認）：僅檢查直接分配給當前 `<slot>` 的節點。若外部傳入的是另一個 `<slot>`，返回的將是該 `<slot>` 節點本身。
+* `flatten: true`：遞歸穿透所有的中間 `<slot>` 代理，直接返回最終落地的真實 HTML 元素列表。在絕大部分業務佈局場景中，**必須聲明 `flatten: true`**。
+
+#### 5. 生產級自適應插槽佈局架構實戰
+
+為徹底解決 Slot 投影時的時序錯位與尺寸度量失敗問題，標準架構方案是構建**「`slotchange` 節點追蹤 + `ResizeObserver` 幾何監聽 + 異步就緒鎖」**的三重防禦體系。
+
+以下展示一個高可靠的自適應摺疊面板（`AdaptiveCollapsible`）：
+
+```typescript
+import { LitElement, html, css, PropertyValues } from 'lit';
+import { query, queryAssignedElements } from 'lit/decorators.js';
+
+export class AdaptiveCollapsible extends LitElement {
+  static override styles = css`
+    :host {
+      display: block;
+      overflow: hidden;
+      transition: height 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+    }
+    .slot-wrapper {
+      display: block;
+    }
+  `;
+
+  @queryAssignedElements({ flatten: true })
+  accessor assignedContentElements!: Array<HTMLElement>;
+
+  @query('.slot-wrapper')
+  accessor slotWrapperNode!: HTMLDivElement;
+
+  private _resizeObserver: ResizeObserver | null = null;
+  private _contentHeight = 0;
+
+  override firstUpdated() {
+    // 1. 初始化 ResizeObserver，專門監聽投影節點的幾何尺寸突變（覆蓋 slotchange 盲區）
+    this._resizeObserver = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        // 精確獲取盒模型內容高度
+        const newHeight = entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect.height;
+        if (newHeight !== this._contentHeight && newHeight > 0) {
+          this._contentHeight = newHeight;
+          this._applyLayoutHeight(newHeight);
+        }
+      }
+    });
+
+    // 初次掛載時執行一次主動關聯
+    this._reobserveAssignedElements();
+  }
+
+  override disconnectedCallback() {
+    this._resizeObserver?.disconnect();
+    this._resizeObserver = null;
+    super.disconnectedCallback();
+  }
+
+  /**
+   * 響應原生 slotchange 事件：當外部增刪節點時同步更新 Observer 監聽目標
+   */
+  private _handleSlotChange() {
+    this._reobserveAssignedElements();
+  }
+
+  private async _reobserveAssignedElements() {
+    if (!this._resizeObserver) return;
+
+    // 先斷開所有舊節點的監聽
+    this._resizeObserver.disconnect();
+
+    for (const el of this.assignedContentElements) {
+      // 若投影節點是自定義元素，防禦性等待其自身 updateComplete
+      if ('updateComplete' in el && el.updateComplete instanceof Promise) {
+        await (el as LitElement).updateComplete;
+      }
+      // 將真實落地且完成初始化的節點納入尺寸監聽
+      this._resizeObserver.observe(el);
+    }
+  }
+
+  private _applyLayoutHeight(height: number) {
+    this.style.height = `${height}px`;
+  }
+
+  override render() {
+    return html`
+      <div class="slot-wrapper">
+        <slot @slotchange=${this._handleSlotChange}></slot>
+      </div>
+    `;
+  }
+}
+```
+
+##### 架構優勢剖析
+
+* 消除空尺寸陷阱：通過 `await el.updateComplete` 確保嵌套的 Lit 自定義元素在進入尺寸測量前已完成內部 DOM 渲染。
+* 全生命週期覆蓋：`@slotchange` 負責捕獲外層節點的「引用增刪」，`ResizeObserver` 負責捕獲投影節點內部的「內容與樣式形變」，徹底填補了原生插槽時序的盲區。
+* 內存安全：在 `disconnectedCallback` 中精準解綁 Observer，確保在複雜 DOM 動態重排時零內存洩漏。
+
+### 節點分發監聽 slotchange 與 assignedElements 查詢邊界
+
+在 Shadow DOM 的插槽分發機制中，精確獲取被投影的節點並非簡單調用 DOM API 即可完成。
+
+開發者常因混淆 `assignedNodes` 與 `assignedElements` 的返回邊界、忽視 HTML 縮進產生的空白文本節點（Whitespace TextNodes），或未能正確處理插槽的「默認降級內容（Fallback Content）」，從而引發尋址錯誤與計算偏差。
+
+#### 1. assignedElements 與 assignedNodes 的 API 邊界
+
+原生 `HTMLSlotElement` 提供了兩套查詢 API，配合 `flatten` 參數構建了四種不同的檢索邊界：
+
+##### API 檢索邊界矩陣
+
+| API 調用方式                               | 返回節點類型                          | 空白文本節點 (Whitespace) | 穿透嵌套 Slot | 檢索 Fallback 默認內容         |
+| :----------------------------------------- | :------------------------------------ | :------------------------ | :------------ | :----------------------------- |
+| `slot.assignedNodes()`                     | 包含 `Element`、`TextNode`、`Comment` | **包含**（易造成干擾）    | 否            | 否（返回空數組）               |
+| `slot.assignedNodes({ flatten: true })`    | 包含 `Element`、`TextNode`、`Comment` | **包含**                  | **是**        | **是**（無分發時返回默認節點） |
+| `slot.assignedElements()`                  | **僅限 `Element`**                    | **自動過濾**              | 否            | 否（返回空數組）               |
+| `slot.assignedElements({ flatten: true })` | **僅限 `Element`**                    | **自動過濾**              | **是**        | **是**（無分發時返回默認元素） |
+
+##### 空白節點污染防禦
+
+在純 HTML 代碼中，標籤間的換行和空格會被解析為獨立的 `TextNode`。若使用 `assignedNodes()`，返回數組中將充斥著大量值為 `"\n  "` 的節點。在絕大多數業務場景中，**應始終優先使用 `assignedElements({ flatten: true })`**，以確保檢索結果的純淨性與確定性。
+
+#### 2. 默認降級內容（Fallback Content）的檢索邊界
+
+當外部未傳入任何 Light DOM 節點時，`<slot>` 標籤內部的默認子節點會被激活呈現：
+
+```html
+<slot name="icon">
+  <!-- 默認降級內容 -->
+  <svg class="fallback-icon"></svg>
+</slot>
+```
+
+##### 檢索行為差異
+
+* 當外部**傳入了**節點時：無論 `flatten` 為何值，均返回外部傳入的節點。
+* 當外部**未傳入**節點時：
+  * 調用 `slot.assignedElements({ flatten: false })`：返回空數組 `[]`（因為物理上沒有節點「被分配」）。
+  * 調用 `slot.assignedElements({ flatten: true })`：返回 `[svg.fallback-icon]`（`flatten` 會將視圖上實際呈現的默認節點納入計算）。
+
+#### 3. slotchange 事件的傳播特徵與聲明式綁定
+
+`slotchange` 是掛載在 `<slot>` 元素上的原生事件。其事件傳播具備以下特徵：
+
+* 異步微任務觸發：瀏覽器在完成分發計算後、渲染繪製前統一觸發該事件。
+* 不穿透 Shadow Root：`slotchange` 的 `bubbles` 為 `true`，但其 `composed` 為 `false`。這意味著該事件**只會在當前組件的 Shadow DOM 內部冒泡，絕不會穿透至外部文檔樹**。
+
+在 Lit 3 中，推薦採用模板內聯聲明式綁定，精確捕獲特定插槽的節點變更：
+
+```typescript
+import { LitElement, html } from 'lit';
+
+export class ActionToolbar extends LitElement {
+  private _onActionsSlotChange(e: Event) {
+    const slot = e.target as HTMLSlotElement;
+    // 精確檢索最終呈現的元素（自動處理穿透與空白過濾）
+    const actionButtons = slot.assignedElements({ flatten: true });
+
+    // 根據投影按鈕數量動態調整佈局間距
+    this.dataset.itemCount = String(actionButtons.length);
+  }
+
+  override render() {
+    return html`
+      <div class="toolbar-container">
+        <!-- 聲明式綁定 slotchange 事件 -->
+        <slot
+          name="actions"
+          @slotchange=${this._onActionsSlotChange}
+        >
+          <!-- 默認降級按鈕 -->
+          <button class="default-btn">Default Action</button>
+        </slot>
+      </div>
+    `;
+  }
+}
+```
+
+通過嚴格使用 `assignedElements({ flatten: true })` 劃定查詢邊界，並配合內聯 `@slotchange` 監聽，能夠以最低的運行時開銷確保插槽數據與組件狀態的精確同步。
+
+## 調度異常恢復與極限性能調優（生命週期的生產防禦）
+
+### 更新死循環檢測與微任務隊列耗盡防禦
+
+在基於微任務（Microtask）調度的響應式前端框架中，「更新死循環」（Infinite Update Loops）是最具毀滅性的運行時故障。
+
+由於瀏覽器事件循環（Event Loop）規範規定：**在當前宏任務（Macro-task）結束後、進入下一幀渲染與用戶交互輸入處理之前，主線程必須徹底清空微任務隊列中的所有任務**。若組件生命週期中存在無限制註冊微任務的缺陷代碼，瀏覽器微任務隊列將被持續填滿而永遠無法清空，直接引發「微任務隊列耗盡（Microtask Starvation）」，導致頁面瞬間無響應、渲染線程凍結並最終引發標籤頁崩潰（Crash）。
+
+#### 1. 事件循環視角下的微任務耗盡機制
+
+理解死循環的破壞力，必須從底層事件循環的執行順序切入：
+
+```
+[用戶交互 / 定時器 (Macro-task)]
+              │
+              ▼
+[清空微任務隊列 (Microtask Checkpoint)] ◄───┐
+       │                                     │ （死循環：performUpdate 內部
+       ├─► 執行 performUpdate()              │   持續觸發 requestUpdate）
+       │         │                           │
+       │         └─► 調用 updated() ─────────┘
+       │
+       ▼ (隊列永遠無法清空，主線程卡死在此處)
+[瀏覽器渲染管線 (Style -> Layout -> Paint)] (永遠無法抵達)
+[響應下一個用戶點擊 / 輸入]                 (永遠無法抵達)
+```
+
+宏任務循環（如 `setTimeout` 遞歸）至少允許瀏覽器在每次循環間隙執行重繪與響應輸入；而微任務循環則完全剝奪了瀏覽器排版和繪製的機會，具備 100% 的主線程阻塞能力。
+
+#### 2. 引發生命週期死循環的典型架構壞味道
+
+在 Lit 3 應用中，更新死循環通常由以下三種隱式路徑觸發：
+
+##### 壞味道一：updated 鉤子中的無守衛狀態賦值
+
+```typescript
+// 典型錯誤：無守衛直接在 updated 中修改狀態
+override updated(changedProperties: PropertyValues) {
+  super.updated(changedProperties);
+
+  // 致命：每次渲染完成後均調用 Setter，Setter 再次調度微任務，引發無限遞歸
+  this.derivedCount = this.calculate(this.sourceCount);
+}
+```
+
+##### 壞味道二：跨組件「屬性下行 - 事件上行」振盪環路（Ping-Pong Oscillation）
+
+1. 父組件渲染，向子組件傳遞 `.value=${this.parentValue}`。
+2. 子組件在 `updated` 鉤子中監測到 `value` 改變，同步向上派發事件 `this.dispatchEvent(new CustomEvent('value-change'))`。
+3. 父組件接收到事件，更新自身狀態 `this.parentValue = event.detail`，觸發父組件重繪。
+4. 父組件重繪再次向子組件注入新屬性，形成跨組件死循環閉環。
+
+##### 壞味道三：Observer 尺寸反饋死循環
+
+組件內部使用 `ResizeObserver` 監聽容器尺寸，在回調中修改組件的 CSS 寬度或 Padding，而該樣式修改又反向引發容器尺寸突變，進而持續觸發 Observer 回調與 `requestUpdate`。
+
+#### 3. 開發模式與生產模式的檢測機制對比
+
+Lit 官方在開發模式（Development Build）構建中集成了死循環檢測邏輯，但在生產模式（Production Build）中為了極致性能與包體積，部分防護會被完全剔除。
+
+##### 環境行為矩陣
+
+| 觀察維度           | 開發模式 (Development Build)                        | 生產模式 (Production Build)                  |
+| :----------------- | :-------------------------------------------------- | :------------------------------------------- |
+| **死循環檢測器**   | 內置更新計數器（Loop Counter）                      | **默認關閉（已被 Tree-shaking 移除）**       |
+| **微任務閾值限制** | 連續更新超過一定閾值（如 100 次）時主動拋出異常中斷 | 無限制，微任務隊列直接跑滿                   |
+| **控制台表現**     | 打印詳細組件名、堆疊軌跡與重複更新的屬性鍵          | **瀏覽器線程直接鎖死，控制台無任何輸出**     |
+| **故障後果**       | 組件停止渲染，但頁面其餘部分與開發工具仍可響應      | **用戶界面徹底凍結，只能強制結束瀏覽器進程** |
+
+這意味著：**架構師絕不能依賴 Lit 框架自身的默認機制來防禦生產環境的死循環**，必須在應用架構層構建主動熔斷機制。
+
+#### 4. 生產級熔斷器架構（Circuit Breaker）實現
+
+為了在生產環境中防禦惡意或意外的微任務死循環，可通過封裝高可靠的基類或混入類（Mixin），構建**滑動時間窗口熔斷器（Sliding-Window Circuit Breaker）**。
+
+當組件在短時間內的連續更新頻次超過安全閾值時，熔斷器主動切斷 `scheduleUpdate`，凍結組件渲染，並向 Sentry 或監控平台發送遙測數據，從而保證整個應用的主線程不被單個組件拖垮。
+
+```typescript
+import { LitElement, PropertyValues } from 'lit';
+
+// 熔斷器配置選項
+interface CircuitBreakerOptions {
+  maxUpdatesPerFrame: number; // 單幀內允許的最大更新次數
+  timeWindowMs: number;        // 滑動時間窗口（毫秒）
+}
+
+export class SafeLitElement extends LitElement {
+  private _updateCount = 0;
+  private _windowStartTime = 0;
+  private _isCircuitTripped = false;
+
+  // 默認閾值：每 100 毫秒內更新超過 50 次即判定為死循環
+  protected circuitBreakerConfig: CircuitBreakerOptions = {
+    maxUpdatesPerFrame: 50,
+    timeWindowMs: 100,
+  };
+
+  /**
+   * 覆寫 scheduleUpdate：實施微任務熔斷攔截
+   */
+  override scheduleUpdate(): Promise<unknown> {
+    // 若熔斷器已跳閘，阻斷所有微任務提交
+    if (this._isCircuitTripped) {
+      console.error(
+        `[Circuit Breaker] Component <${this.localName}> update blocked due to infinite loop defense.`
+      );
+      return Promise.resolve(false);
+    }
+
+    const now = performance.now();
+
+    // 重置時間窗口
+    if (now - this._windowStartTime > this.circuitBreakerConfig.timeWindowMs) {
+      this._windowStartTime = now;
+      this._updateCount = 0;
+    }
+
+    this._updateCount++;
+
+    // 觸發熔斷閾值
+    if (this._updateCount > this.circuitBreakerConfig.maxUpdatesPerFrame) {
+      this._isCircuitTripped = true;
+      this._reportCircuitTrip();
+      return Promise.resolve(false);
+    }
+
+    return super.scheduleUpdate();
+  }
+
+  /**
+   * 異常遙測上報與降級呈現
+   */
+  private _reportCircuitTrip() {
+    const componentTag = this.localName;
+    const errorMsg = `Infinite update loop detected in <${componentTag}>. Circuit breaker tripped.`;
+
+    console.error(errorMsg);
+
+    // 1. 上報至遠端 APM / Sentry 監控
+    if (typeof window !== 'undefined' && (window as unknown as { Sentry?: { captureMessage: (msg: string) => void } }).Sentry) {
+      (window as unknown as { Sentry: { captureMessage: (msg: string) => void } }).Sentry.captureMessage(errorMsg);
+    }
+
+    // 2. 視圖降級防禦（可選：向 Shadow DOM 注入錯誤佔位符）
+    try {
+      if (this.renderRoot) {
+        const errorBadge = document.createElement('div');
+        errorBadge.style.cssText = 'color: red; border: 1px dashed red; padding: 4px; font-size: 12px;';
+        errorBadge.textContent = `[Render Loop Blocked: <${componentTag}>]`;
+        this.renderRoot.appendChild(errorBadge);
+      }
+    } catch {
+      // 忽略 DOM 操作失敗
+    }
+  }
+
+  /**
+   * 提供手動復位接口（用於單元測試或特定業務恢復）
+   */
+  public resetCircuitBreaker(): void {
+    this._isCircuitTripped = false;
+    this._updateCount = 0;
+    this._windowStartTime = performance.now();
+    this.requestUpdate();
+  }
+}
+```
+
+##### 業務組件集成與防護驗證
+
+```typescript
+import { html, property } from 'lit';
+import { SafeLitElement } from './safe-lit-element.js';
+
+export class FaultyComponent extends SafeLitElement {
+  @property({ type: Number })
+  accessor trigger = 0;
+
+  override updated(changedProperties: PropertyValues<this>) {
+    super.updated(changedProperties);
+
+    // 模擬惡意/錯誤代碼：無條件觸發更新
+    // 若無 SafeLitElement 熔斷，瀏覽器將瞬間卡死崩潰
+    // 在 SafeLitElement 防護下，組件在觸發 50 次微任務後將被立即強行熔斷並上報
+    this.trigger++;
+  }
+
+  override render() {
+    return html`<div>Current Trigger: ${this.trigger}</div>`;
+  }
+}
+customElements.define('faulty-component', FaultyComponent);
+```
+
+通過在基類層面攔截 `scheduleUpdate` 並建立嚴格的滑動時間窗口計數器，架構師能夠在生產環境中構築起一道不可穿透的防火牆，徹底消除微任務隊列耗盡引發的系統級崩潰風險。
+
+### 渲染異常捕獲與 performUpdate 更新鎖復位
+
+在現代 Web Components 應用中，若組件在執行渲染生命週期（如 `willUpdate`、`render`、`updated`）時拋出未捕獲的 JavaScript 異常（如訪問了 `undefined` 的嵌套屬性或底層 DOM 操作失敗），運行時將面臨嚴重的**狀態機殭屍化（Zombie State）**與**Promise 永久死鎖（Promise Deadlock）**風險。
+
+Lit 3 在底層內核中通過嚴密的 `try...finally` 機制確保更新鎖的確定性復位。理解這一機制並在架構層實現 Web Components 專屬的「錯誤邊界（Error Boundary）」模式，是保障大規模系統韌性（Resilience）的核心環節。
+
+#### 1. 異常中斷與組件殭屍化危機
+
+若缺乏底層防禦，當渲染管線中途崩潰時，組件的內部狀態機將陷入毀滅性的鎖死狀態：
+
+* 更新標誌位鎖死：`isUpdatePending` 停留在 `true`。後續業務代碼對任何響應式屬性的修改（Setter 調用 `requestUpdate`）均會被調度器判定為「更新進行中」，從而**直接忽略所有後續更新請求**，組件徹底失去響應能力。
+* Promise 永久掛起：外部代碼或單元測試若執行了 `await element.updateComplete`，該 Promise 將永遠保持在 Pending 狀態，引發整個應用的異步線程死鎖與內存洩漏。
+* 變更集合殘留：`_changedProperties` 遺留未清空的快照數據，導致下一次可能的更新讀取到被污染的歷史值。
+
+#### 2. ReactiveElement 內核的鎖復位架構
+
+為了防禦上述災難，`ReactiveElement` 在其核心調度器 `performUpdate()` 中實施了「鎖分離與終態保證」架構：
+
+```typescript
+// ReactiveElement 內部 performUpdate 的核心防禦結構示意
+protected performUpdate(): void {
+  // 1. 調度前置檢查
+  if (!this.isUpdatePending) {
+    return;
+  }
+
+  // 2. 立即將更新鎖復位，防止異常阻斷後續調度
+  this.isUpdatePending = false;
+
+  // 3. 提取並重置變更快照
+  const changedProperties = this._changedProperties;
+  this._changedProperties = new Map();
+
+  let shouldUpdate = false;
+  try {
+    // 執行門禁與渲染前派生
+    shouldUpdate = this.shouldUpdate(changedProperties);
+    if (shouldUpdate) {
+      this.willUpdate(changedProperties);
+      this.update(changedProperties);
+    }
+  } catch (e) {
+    // 渲染異常捕獲：即便拋出異常，也標記組件已嘗試更新
+    shouldUpdate = false;
+    throw e; // 重新拋出供全局監聽器捕獲
+  } finally {
+    // 核心保證：無論 try 塊正常結束還是拋出異常，
+    // 必須解鎖當前批次的 updateComplete Promise
+    this._markUpdateCompleted();
+  }
+}
+```
+
+##### 內核防禦的關鍵特徵
+
+* 先解鎖後執行：在進入具體生命週期鉤子之前，`isUpdatePending` 已被同步重置為 `false`。即使 `render()` 崩潰，組件依然具備接收下一次屬性突變並重試渲染的能力。
+* `finally` 確定性解析：無論渲染是否成功，`updateComplete` 所綁定的 Promise 必然在 `finally` 塊中被 Resolve，徹底杜絕了調用方 `await` 永遠無法返回的死鎖 Bug。
+
+#### 3. Web Components 錯誤邊界模式（Error Boundary）
+
+原生 Custom Elements 規範並未像 React 一樣提供內置的 `componentDidCatch` 錯誤邊界機制。若某個深層子組件在 `render()` 中拋出異常，異常將直接冒泡至全局 `window.onerror`，且該組件將呈現破碎的 DOM 殘影。
+
+在架構層面，可通過覆寫 `performUpdate` 構建自治的錯誤邊界基類，實現**異常靜默攔截、降級視圖渲染、遙測告警與自愈重試**。
+
+##### 錯誤邊界狀態轉換矩陣
+
+| 執行狀態                | 觸發條件                      | 視圖表現                    | `updateComplete` 行為     |
+| :---------------------- | :---------------------------- | :-------------------------- | :------------------------ |
+| **正常態 (Healthy)**    | 渲染管線正常執行完畢          | 渲染業務 `render()` 模板    | 正常 Resolve (`true`)     |
+| **出錯態 (Faulted)**    | `render()` 或生命週期拋出異常 | **自動切換為降級 Error UI** | **正常 Resolve (`true`)** |
+| **自愈中 (Recovering)** | 調用 `retry()` 或修復屬性     | 嘗試重新執行業務渲染管線    | 註冊新微任務並 Resolve    |
+
+#### 4. 生產級容錯組件架構實踐
+
+以下展示具備完整生命週期異常隔離與自愈能力的 `ResilientLitElement` 架構實現：
+
+```typescript
+import { LitElement, html, TemplateResult, PropertyValues } from 'lit';
+
+export abstract class ResilientLitElement extends LitElement {
+  // 記錄內部運行時錯誤對象
+  private _runtimeError: Error | null = null;
+
+  /**
+   * 覆寫 performUpdate：構建生命週期安全沙箱
+   */
+  protected override performUpdate(): void {
+    if (!this.isUpdatePending) {
+      return;
+    }
+
+    try {
+      // 若已處於錯誤態，且外部未主動重置，直接渲染降級視圖
+      if (this._runtimeError !== null) {
+        this.isUpdatePending = false;
+        this._renderFallbackUI(this._runtimeError);
+        return;
+      }
+
+      // 正常調用基類渲染管線
+      super.performUpdate();
+    } catch (error: unknown) {
+      // 1. 捕獲渲染異常並記錄
+      this._runtimeError = error instanceof Error ? error : new Error(String(error));
+
+      // 2. 上報異常至監控體系
+      this._reportComponentError(this._runtimeError);
+
+      // 3. 強制寫入降級視圖，阻斷破碎 DOM 殘留
+      this._renderFallbackUI(this._runtimeError);
+    }
+  }
+
+  /**
+   * 渲染降級視圖（子類可覆寫以自定義樣式）
+   */
+  protected renderFallback(error: Error): TemplateResult {
+    return html`
+      <div style="border: 1px solid #d32f2f; padding: 12px; background-color: #ffebee; color: #b71c1c; border-radius: 4px;">
+        <h4 style="margin: 0 0 8px 0;">Component Render Failed</h4>
+        <pre style="margin: 0; font-size: 11px; white-space: pre-wrap;">${error.message}</pre>
+        <button style="margin-top: 8px; cursor: pointer;" @click=${this.retryRender}>
+          Retry
+        </button>
+      </div>
+    `;
+  }
+
+  /**
+   * 執行降級 DOM 渲染
+   */
+  private _renderFallbackUI(error: Error) {
+    try {
+      const fallbackTemplate = this.renderFallback(error);
+      // 利用 lit-html 直接向渲染根寫入降級模板
+      this.renderOptions.host = this;
+      import('lit/html.js').then(({ render }) => {
+        render(fallbackTemplate, this.renderRoot, this.renderOptions);
+      });
+    } catch {
+      // 若連降級視圖也失敗，最後防禦
+      if (this.renderRoot) {
+        this.renderRoot.innerHTML = '<div class="fatal-error">Fatal UI Error</div>';
+      }
+    }
+  }
+
+  /**
+   * 自愈重試入口
+   */
+  public retryRender = (): void => {
+    this._runtimeError = null;
+    this.requestUpdate();
+  };
+
+  private _reportComponentError(error: Error) {
+    console.error(`[Resilience Sandbox] Captured exception in <${this.localName}>:`, error);
+    // 可在此處分發統一的 CustomEvent 供全局日誌收集器監聽
+    this.dispatchEvent(
+      new CustomEvent('component-render-error', {
+        detail: { component: this.localName, error },
+        bubbles: true,
+        composed: true,
+      })
+    );
+  }
+}
+```
+
+##### 業務組件消費與容錯演示
+
+```typescript
+import { html, property } from 'lit';
+import { ResilientLitElement } from './resilient-lit-element.js';
+
+interface ComplexConfig {
+  meta?: { title: string };
+}
+
+export class ProductDetailCard extends ResilientLitElement {
+  @property({ type: Object })
+  accessor config: ComplexConfig | null = null;
+
+  override render() {
+    // 若外部傳入 null 或無效對象，直接讀取將拋出 TypeError
+    // 在 ResilientLitElement 防護下，組件不會崩潰，而是優雅切換至降級 UI
+    return html`
+      <div class="product-card">
+        <h3>${this.config!.meta!.title}</h3>
+      </div>
+    `;
+  }
+}
+customElements.define('product-detail-card', ProductDetailCard);
+```
+
+通過在 `performUpdate` 執行器中包裹沙箱隔離，組件在發生任意不可預測的運行時異常時，均能保證更新鎖確定性釋放、微任務隊列平穩推進，並提供確定性的降級視圖與自愈能力。
+
+### 生命週期中的強制同步佈局防禦
+
+在 Lit 3 的更新循環中，`update()` 與 `render()` 負責向真實 DOM 寫入變更（DOM Write），而隨後執行的 `firstUpdated()` 與 `updated()` 鉤子則常被開發者用於讀取 DOM 節點的物理幾何屬性（DOM Read）。
+
+若在包含大量組件實例的頁面中，多個組件在同一個事件循環週期內交替執行「DOM 寫入 $\rightarrow$ 幾何讀取」，瀏覽器將被迫中斷常規的異步排版流水線，針對每一次讀取強制執行全頁面重排（Reflow），引發嚴重的**強制同步佈局（Forced Synchronous Layout, FSL）**與**佈局抖動（Layout Thrashing）**，導致頁面掉幀與卡頓。
+
+#### 1. 強制同步佈局的觸發機制
+
+瀏覽器底層通常會將 DOM 變更積累到當前幀的末尾統一計算排版。但如果在 DOM 發生變更後、排版計算完成前，代碼調用了觸發排版的幾何屬性 API，瀏覽器為返回精確數值，必須立即同步執行一次耗時的佈局計算。
+
+##### 高危幾何讀取 API 清單
+
+* 尺寸與位置：`offsetWidth`、`offsetHeight`、`clientWidth`、`clientHeight`、`getBoundingClientRect()`
+* 滾動偏移：`scrollTop`、`scrollLeft`、`scrollHeight`、`scrollWidth`
+* 樣式計算：`window.getComputedStyle(element)`
+
+#### 2. 多組件微任務並發下的佈局抖動乘數效應
+
+當頁面同時渲染 100 個 Lit 自定義元素時，若每個組件均在 `updated` 鉤子中讀取自身的物理尺寸，執行時序將演變為一場性能災難：
+
+1. 組件 1 微任務執行：`update()` 寫入 DOM 節點。
+2. 組件 1 執行 `updated()`：調用 `this.offsetHeight` $\rightarrow$ **瀏覽器被迫執行第 1 次同步重排**。
+3. 組件 2 微任務執行：`update()` 寫入 DOM 節點（使先前的排版緩存失效）。
+4. 組件 2 執行 `updated()`：調用 `this.offsetHeight` $\rightarrow$ **瀏覽器被迫執行第 2 次同步重排**。
+5. 循環往復：單一渲染幀內觸發了 **100 次全頁面強制同步重排**，主線程被完全阻塞。
+
+#### 3. 生命週期讀寫解耦與防禦策略
+
+##### 幾何測量架構方案對比
+
+| 方案                                   | 執行時機                         | 觸發同步重排次數                             | 適用場景                         |
+| :------------------------------------- | :------------------------------- | :------------------------------------------- | :------------------------------- |
+| **`updated` 直接讀取**                 | 微任務寫入 DOM 後立即讀取        | $N$ 次（極致惡化，隨組件數線性膨脹）         | **嚴禁在多實例組件中使用**       |
+| **`requestAnimationFrame` 延遲批處理** | 瀏覽器進入下一幀繪製前統一讀取   | 1 次（所有組件 DOM 寫入完畢後集中讀取）      | 動態動畫初始化、一次性座標捕捉   |
+| **`ResizeObserver` 切面委託**          | 原生佈局階段結束後由引擎派發回調 | **0 次強制重排（完全與原生排版流水線融合）** | **最優標準實踐**，響應式容器測量 |
+
+#### 4. 生產級防禦代碼實踐
+
+##### 錯誤實踐：在生命週期中同步交替讀寫
+
+```typescript
+override updated(changedProperties: PropertyValues<this>) {
+  super.updated(changedProperties);
+
+  // 反模式：在 DOM 寫入後立即同步讀取幾何屬性
+  const height = this.renderRoot.querySelector('.card')!.getBoundingClientRect().height;
+  this.style.setProperty('--calculated-height', `${height}px`); // 再次寫入，惡化抖動
+}
+```
+
+##### 正確架構：基於 rAF 批量收斂或 ResizeObserver 解耦
+
+```typescript
+import { LitElement, html, css, PropertyValues } from 'lit';
+
+export class SmoothCardElement extends LitElement {
+  private _cachedHeight = 0;
+
+  override updated(changedProperties: PropertyValues<this>) {
+    super.updated(changedProperties);
+
+    if (changedProperties.has('contentData')) {
+      // 方案 A：利用 requestAnimationFrame 將 DOM Read 推遲至所有組件微任務執行完畢後
+      requestAnimationFrame(() => {
+        const card = this.renderRoot.querySelector<HTMLElement>('.card');
+        if (card) {
+          // 此時頁面上所有 Lit 組件的 DOM 寫入已全部就緒，僅觸發 1 次集中排版
+          const height = card.getBoundingClientRect().height;
+          if (this._cachedHeight !== height) {
+            this._cachedHeight = height;
+            this.style.setProperty('--calculated-height', `${height}px`);
+          }
+        }
+      });
+    }
+  }
+
+  override render() {
+    return html`<div class="card"><slot></slot></div>`;
+  }
+}
+```
+
+通過杜絕在 `updated` 鉤子中直接執行同步幾何查詢，將佈局測量委託給 `ResizeObserver` 或幀末尾的 `requestAnimationFrame`，能夠徹底消解強制同步佈局，確保多組件並發更新時的高幀率流暢度。
+
+## 結語：回歸標準與構建高韌性組件體系
+
+深入剖析 Lit 3 的生命週期架構，本質上是一場對瀏覽器原生標準（DOM、HTML Parser、Microtasks、Shadow DOM）底層行為的深度重構與認知升級。
+
+Lit 之所以能在極小的體積開銷下展現出卓越的吞吐量，並非依賴複雜的抽象黑盒，而是因為它高度尊重並巧妙利用了瀏覽器的原生調度節奏。
+
+在設計與構建大規模企業級 Web Components 應用時，架構師應當確立以下四項核心生命週期工程法則：
+
+#### 1. 狀態機思維優於經驗主義代碼
+
+嚴格區分純數據派生（`willUpdate`）與真實 DOM 物理副作用（`updated` / `firstUpdated`）。杜絕在未加變更守衛（`changedProperties.has()`）的情況下修改響應式屬性，從源頭根除微任務隊列振盪與更新死循環。
+
+#### 2. 正視組件樹的異步分散式時鐘
+
+拋棄虛擬 DOM 體系下「父子同步渲染」的思維定式。在跨層級通信與 Slot 投影佈局中，始終將子節點視為獨立的異步實體，利用 `updateComplete` 狀態機鏈式聚合與 `ResizeObserver` 構建具備確定性時序防禦的組件樹。
+
+#### 3. 推進切面化（AOP）與自治式資源治理
+
+將非視圖邏輯（如異步數據加載、全局監聽、佈局審計）全面解耦至 `ReactiveController` 與 `AsyncDirective`。恪守對稱生命週期規範，確保資源在 `hostDisconnected` 中百分之百自治釋放，消除內存洩漏隱患。
+
+#### 4. 堅守生產環境的防禦性設計
+
+在面對複雜業務、高頻數據推送與未知運行時異常時，主動實施架構級防護：為關鍵路徑注入錯誤邊界（Error Boundary）以防止狀態機鎖死，通過滑動窗口熔斷器阻斷微任務耗盡，並覆寫 `scheduleUpdate` 將突發性高頻事件嚴格收斂至屏幕物理刷新幀預算內。
+
+掌握 Lit 3 生命週期調度架構，不僅意味著能夠編寫出零缺陷、高韌性的自定義元素，更意味著開發者具備了駕馭現代瀏覽器原生底層能力、構建跨框架通用型高質量前端基建的架構掌控力。

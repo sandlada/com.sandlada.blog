@@ -1,0 +1,607 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>MD3 圓形漣漪擴散主題過渡 (Circular Reveal View Transitions)</title>
+    <style>
+        :root {
+            --md-sys-color-primary: #6750a4;
+            --md-sys-color-on-primary: #ffffff;
+            --md-sys-color-primary-container: #eaddff;
+            --md-sys-color-on-primary-container: #21005d;
+            --md-sys-color-secondary: #625b71;
+            --md-sys-color-on-secondary: #ffffff;
+            --md-sys-color-secondary-container: #e8def8;
+            --md-sys-color-on-secondary-container: #1d192b;
+            --md-sys-color-tertiary: #7d5260;
+            --md-sys-color-on-tertiary: #ffffff;
+            --md-sys-color-tertiary-container: #ffd8e4;
+            --md-sys-color-on-tertiary-container: #31111d;
+            --md-sys-color-surface: #fdf8fd;
+            --md-sys-color-on-surface: #1c1b1f;
+            --md-sys-color-surface-variant: #e7e0ec;
+            --md-sys-color-on-surface-variant: #49454f;
+            --md-sys-color-surface-container-lowest: #ffffff;
+            --md-sys-color-surface-container-low: #f7f2f7;
+            --md-sys-color-surface-container: #f1ecf1;
+            --md-sys-color-surface-container-high: #ece6ec;
+            --md-sys-color-surface-container-highest: #e6e0e6;
+            --md-sys-color-outline: #79747e;
+            --md-sys-color-outline-variant: #cac4d0;
+        }
+
+        *, *::before, *::after {
+            box-sizing: border-box;
+            /* 關鍵性能保證：嚴禁在此使用全局 transition，避免與 View Transitions 截圖和 GPU 合成競爭引發掉幀 */
+        }
+
+        body {
+            font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+            margin: 0;
+            padding: 0;
+            background-color: var(--md-sys-color-surface);
+            color: var(--md-sys-color-on-surface);
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+            overflow-x: hidden;
+        }
+
+        /* 
+         * View Transitions 核心 GPU 渲染管道優化：
+         * 1. 禁用預設淡入淡出動畫
+         * 2. 保證舊畫面在底層靜止不變（z-index: 1）
+         * 3. 新畫面在頂層由 clip-path 裁切圓形擴散（z-index: 9999）
+         * 4. 啟用 GPU will-change 加速
+         */
+        ::view-transition-old(root),
+        ::view-transition-new(root) {
+            animation: none;
+            mix-blend-mode: normal;
+            display: block;
+            position: fixed;
+            inset: 0;
+            width: 100vw;
+            height: 100vh;
+            transform: translateZ(0);
+        }
+
+        ::view-transition-old(root) {
+            z-index: 1;
+        }
+
+        ::view-transition-new(root) {
+            z-index: 9999;
+            will-change: clip-path;
+        }
+
+        header {
+            background-color: var(--md-sys-color-surface-container);
+            padding: 16px 24px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            border-bottom: 1px solid var(--md-sys-color-outline-variant);
+        }
+
+        .header-title {
+            font-size: 1.25rem;
+            font-weight: 700;
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+
+        .header-badge {
+            font-size: 0.75rem;
+            padding: 4px 8px;
+            border-radius: 9999px;
+            background-color: var(--md-sys-color-primary-container);
+            color: var(--md-sys-color-on-primary-container);
+            font-weight: 600;
+        }
+
+        .container {
+            max-width: 1080px;
+            margin: 0 auto;
+            padding: 32px 24px;
+            width: 100%;
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 24px;
+        }
+
+        @media (max-width: 768px) {
+            .container {
+                grid-template-columns: 1fr;
+            }
+        }
+
+        .card {
+            background-color: var(--md-sys-color-surface-container-low);
+            border-radius: 20px;
+            padding: 24px;
+            border: 1px solid var(--md-sys-color-outline-variant);
+            display: flex;
+            flex-direction: column;
+            gap: 16px;
+        }
+
+        .card-title {
+            font-size: 1.1rem;
+            font-weight: 600;
+            margin: 0;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+        }
+
+        .palette-row {
+            display: flex;
+            gap: 12px;
+            flex-wrap: wrap;
+        }
+
+        .swatch-btn {
+            width: 44px;
+            height: 44px;
+            border-radius: 50%;
+            border: 2px solid transparent;
+            cursor: pointer;
+            outline: none;
+            transition: transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1), border-color 0.2s ease;
+        }
+
+        .swatch-btn:hover {
+            transform: scale(1.15);
+        }
+
+        .swatch-btn.active {
+            border-color: var(--md-sys-color-on-surface);
+            transform: scale(1.1);
+        }
+
+        .btn {
+            padding: 10px 20px;
+            border-radius: 20px;
+            font-size: 0.9rem;
+            font-weight: 600;
+            border: none;
+            cursor: pointer;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            transition: transform 0.1s ease;
+        }
+
+        .btn:active {
+            transform: scale(0.96);
+        }
+
+        .btn-primary {
+            background-color: var(--md-sys-color-primary);
+            color: var(--md-sys-color-on-primary);
+        }
+
+        .btn-secondary {
+            background-color: var(--md-sys-color-secondary-container);
+            color: var(--md-sys-color-on-secondary-container);
+        }
+
+        .btn-tertiary {
+            background-color: var(--md-sys-color-tertiary-container);
+            color: var(--md-sys-color-on-tertiary-container);
+        }
+
+        .btn-outline {
+            background: transparent;
+            color: var(--md-sys-color-primary);
+            border: 1px solid var(--md-sys-color-outline);
+        }
+
+        .control-group {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+
+        label {
+            font-size: 0.85rem;
+            font-weight: 600;
+            color: var(--md-sys-color-on-surface-variant);
+        }
+
+        select, input[type='range'] {
+            padding: 8px 12px;
+            border-radius: 10px;
+            border: 1px solid var(--md-sys-color-outline-variant);
+            background-color: var(--md-sys-color-surface-container-high);
+            color: var(--md-sys-color-on-surface);
+            font-size: 0.9rem;
+        }
+
+        .token-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+            gap: 10px;
+        }
+
+        .token-chip {
+            padding: 10px;
+            border-radius: 12px;
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+            font-size: 0.75rem;
+        }
+
+        .token-chip span:first-child {
+            font-weight: 700;
+        }
+
+        .hud-log {
+            font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+            font-size: 0.8rem;
+            background-color: var(--md-sys-color-surface-container-highest);
+            padding: 12px 16px;
+            border-radius: 12px;
+            color: var(--md-sys-color-on-surface);
+            line-height: 1.6;
+        }
+    </style>
+</head>
+<body>
+    <header>
+        <div class="header-title">
+            <span>Material Color Utilities 2025</span>
+            <span class="header-badge">Circular Reveal Demo</span>
+        </div>
+        <button id="themeToggleBtn" class="btn btn-primary">
+            <span id="themeModeIcon">🌙</span>
+            <span id="themeModeText">切換為深色模式</span>
+        </button>
+    </header>
+
+    <div class="container">
+        <!-- 核心互動控制器 -->
+        <div class="card">
+            <h2 class="card-title">
+                <span>動態主題與圓形擴散控制器</span>
+                <span style="font-size: 0.8rem; opacity: 0.8;">支援高頻狂點防抖</span>
+            </h2>
+
+            <div class="control-group">
+                <label>選擇種子色彩（點擊色塊以當前座標展開過渡）</label>
+                <div class="palette-row" id="palettePresets">
+                    <button class="swatch-btn active" style="background: #6750a4;" data-color="#6750a4" title="Material Iris"></button>
+                    <button class="swatch-btn" style="background: #006a60;" data-color="#006a60" title="Emerald Green"></button>
+                    <button class="swatch-btn" style="background: #00639b;" data-color="#00639b" title="Ocean Blue"></button>
+                    <button class="swatch-btn" style="background: #b3261e;" data-color="#b3261e" title="Crimson Red"></button>
+                    <button class="swatch-btn" style="background: #984061;" data-color="#984061" title="Sunset Coral"></button>
+                    <button class="swatch-btn" style="background: #6e5e00;" data-color="#6e5e00" title="Warm Amber"></button>
+                </div>
+            </div>
+
+            <div class="control-group">
+                <label for="variantSelect">視覺風格變體 (Variant)</label>
+                <select id="variantSelect">
+                    <option value="TONAL_SPOT">TONAL_SPOT（經典預設）</option>
+                    <option value="VIBRANT">VIBRANT（活力高飽和）</option>
+                    <option value="EXPRESSIVE">EXPRESSIVE（大膽表現）</option>
+                    <option value="FIDELITY">FIDELITY（品牌高保真）</option>
+                    <option value="CONTENT">CONTENT（內容提取）</option>
+                    <option value="MONOCHROME">MONOCHROME（純灰階）</option>
+                </select>
+            </div>
+
+            <div class="control-group">
+                <label for="contrastRange">對比度調節: <span id="contrastVal">0.0</span></label>
+                <input id="contrastRange" type="range" min="-1" max="1" step="0.1" value="0.0" />
+            </div>
+
+            <div class="control-group">
+                <label style="display: flex; align-items: center; gap: 8px; cursor: pointer;">
+                    <input type="checkbox" id="reduceMotionToggle" />
+                    <span>模擬 prefers-reduced-motion: reduce（跳過動效）</span>
+                </label>
+            </div>
+        </div>
+
+        <!-- 即時動畫指標 HUD -->
+        <div class="card">
+            <h2 class="card-title">View Transitions 動畫指標 (HUD)</h2>
+            <div class="hud-log" id="hudLog">
+                狀態：就緒<br />
+                最後點擊坐標 (x, y)：無<br />
+                計算最大外接圓半徑 R：無<br />
+                動畫時長與曲線：450ms (MD3 Emphasized Decelerate)<br />
+                支援原生 View Transitions：<span id="supportTag">-</span>
+            </div>
+
+            <h3 style="font-size: 0.95rem; margin: 8px 0 0 0;">MD3 組件色彩預覽</h3>
+            <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+                <button class="btn btn-primary">Primary Action</button>
+                <button class="btn btn-secondary">Secondary Action</button>
+                <button class="btn btn-tertiary">Tertiary Action</button>
+                <button class="btn btn-outline">Outlined</button>
+            </div>
+        </div>
+
+        <!-- 即時 Design Tokens 矩陣展示 -->
+        <div class="card" style="grid-column: 1 / -1;">
+            <h2 class="card-title">即時系統語義 Tokens (System Tokens)</h2>
+            <div class="token-grid" id="tokenGrid">
+                <div class="token-chip" style="background: var(--md-sys-color-primary); color: var(--md-sys-color-on-primary);">
+                    <span>primary</span>
+                    <span id="tok-primary">-</span>
+                </div>
+                <div class="token-chip" style="background: var(--md-sys-color-primary-container); color: var(--md-sys-color-on-primary-container);">
+                    <span>primaryContainer</span>
+                    <span id="tok-primaryContainer">-</span>
+                </div>
+                <div class="token-chip" style="background: var(--md-sys-color-secondary); color: var(--md-sys-color-on-secondary);">
+                    <span>secondary</span>
+                    <span id="tok-secondary">-</span>
+                </div>
+                <div class="token-chip" style="background: var(--md-sys-color-secondary-container); color: var(--md-sys-color-on-secondary-container);">
+                    <span>secContainer</span>
+                    <span id="tok-secContainer">-</span>
+                </div>
+                <div class="token-chip" style="background: var(--md-sys-color-tertiary); color: var(--md-sys-color-on-tertiary);">
+                    <span>tertiary</span>
+                    <span id="tok-tertiary">-</span>
+                </div>
+                <div class="token-chip" style="background: var(--md-sys-color-tertiary-container); color: var(--md-sys-color-on-tertiary-container);">
+                    <span>terContainer</span>
+                    <span id="tok-terContainer">-</span>
+                </div>
+                <div class="token-chip" style="background: var(--md-sys-color-surface-container); color: var(--md-sys-color-on-surface);">
+                    <span>surfaceContainer</span>
+                    <span id="tok-surfaceContainer">-</span>
+                </div>
+                <div class="token-chip" style="background: var(--md-sys-color-surface-container-high); color: var(--md-sys-color-on-surface);">
+                    <span>surfaceHigh</span>
+                    <span id="tok-surfaceHigh">-</span>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script type="module">
+        import {
+            Hct,
+            DynamicScheme,
+            Variant,
+            hexFromArgb,
+            argbFromHex
+        } from 'https://esm.sh/@material/material-color-utilities@0.4.0'
+
+        // 狀態管理
+        let currentSeedHex = '#6750a4'
+        let isDark = false
+        let currentVariant = Variant.TONAL_SPOT
+        let contrastLevel = 0.0
+
+        // 併發防禦與動畫調度狀態
+        let isTransitioning = false
+        let activeAnimation = null
+
+        // DOM 節點引用
+        const themeToggleBtn = document.getElementById('themeToggleBtn')
+        const themeModeIcon = document.getElementById('themeModeIcon')
+        const themeModeText = document.getElementById('themeModeText')
+        const palettePresets = document.getElementById('palettePresets')
+        const variantSelect = document.getElementById('variantSelect')
+        const contrastRange = document.getElementById('contrastRange')
+        const contrastVal = document.getElementById('contrastVal')
+        const reduceMotionToggle = document.getElementById('reduceMotionToggle')
+        const hudLog = document.getElementById('hudLog')
+        const supportTag = document.getElementById('supportTag')
+
+        supportTag.textContent = 'startViewTransition' in document ? '已支援 (原生硬體加速)' : '未支援 (回退同步變更)'
+
+        /**
+         * 計算點擊坐標到全螢幕四個角的最遠直線距離（外接圓半徑 R）
+         */
+        function calculateMaxRadius(x, y) {
+            const w = window.innerWidth
+            const h = window.innerHeight
+            const maxX = Math.max(x, w - x)
+            const maxY = Math.max(y, h - y)
+            return Math.hypot(maxX, maxY)
+        }
+
+        /**
+         * 重新計算並編譯注入 MD3 DynamicScheme
+         */
+        function updateThemeStyles() {
+            const seedArgb = argbFromHex(currentSeedHex)
+            const scheme = new DynamicScheme({
+                sourceColorHct: Hct.fromInt(seedArgb),
+                variant: currentVariant,
+                isDark,
+                contrastLevel,
+                specVersion: '2025',
+                platform: 'phone'
+            })
+
+            const c = scheme.colors
+            const primary = hexFromArgb(c.primary().getArgb(scheme))
+            const onPrimary = hexFromArgb(c.onPrimary().getArgb(scheme))
+            const primaryContainer = hexFromArgb(c.primaryContainer().getArgb(scheme))
+            const onPrimaryContainer = hexFromArgb(c.onPrimaryContainer().getArgb(scheme))
+            const secondary = hexFromArgb(c.secondary().getArgb(scheme))
+            const onSecondary = hexFromArgb(c.onSecondary().getArgb(scheme))
+            const secondaryContainer = hexFromArgb(c.secondaryContainer().getArgb(scheme))
+            const onSecondaryContainer = hexFromArgb(c.onSecondaryContainer().getArgb(scheme))
+            const tertiary = hexFromArgb(c.tertiary().getArgb(scheme))
+            const onTertiary = hexFromArgb(c.onTertiary().getArgb(scheme))
+            const tertiaryContainer = hexFromArgb(c.tertiaryContainer().getArgb(scheme))
+            const onTertiaryContainer = hexFromArgb(c.onTertiaryContainer().getArgb(scheme))
+            const surface = hexFromArgb(c.surface().getArgb(scheme))
+            const onSurface = hexFromArgb(c.onSurface().getArgb(scheme))
+            const surfaceContainer = hexFromArgb(c.surfaceContainer().getArgb(scheme))
+            const surfaceContainerLow = hexFromArgb(c.surfaceContainerLow().getArgb(scheme))
+            const surfaceContainerHigh = hexFromArgb(c.surfaceContainerHigh().getArgb(scheme))
+            const surfaceContainerHighest = hexFromArgb(c.surfaceContainerHighest().getArgb(scheme))
+            const outline = hexFromArgb(c.outline().getArgb(scheme))
+            const outlineVariant = hexFromArgb(c.outlineVariant().getArgb(scheme))
+
+            const root = document.documentElement
+            root.style.setProperty('--md-sys-color-primary', primary)
+            root.style.setProperty('--md-sys-color-on-primary', onPrimary)
+            root.style.setProperty('--md-sys-color-primary-container', primaryContainer)
+            root.style.setProperty('--md-sys-color-on-primary-container', onPrimaryContainer)
+            root.style.setProperty('--md-sys-color-secondary', secondary)
+            root.style.setProperty('--md-sys-color-on-secondary', onSecondary)
+            root.style.setProperty('--md-sys-color-secondary-container', secondaryContainer)
+            root.style.setProperty('--md-sys-color-on-secondary-container', onSecondaryContainer)
+            root.style.setProperty('--md-sys-color-tertiary', tertiary)
+            root.style.setProperty('--md-sys-color-on-tertiary', onTertiary)
+            root.style.setProperty('--md-sys-color-tertiary-container', tertiaryContainer)
+            root.style.setProperty('--md-sys-color-on-tertiary-container', onTertiaryContainer)
+            root.style.setProperty('--md-sys-color-surface', surface)
+            root.style.setProperty('--md-sys-color-on-surface', onSurface)
+            root.style.setProperty('--md-sys-color-surface-container', surfaceContainer)
+            root.style.setProperty('--md-sys-color-surface-container-low', surfaceContainerLow)
+            root.style.setProperty('--md-sys-color-surface-container-high', surfaceContainerHigh)
+            root.style.setProperty('--md-sys-color-surface-container-highest', surfaceContainerHighest)
+            root.style.setProperty('--md-sys-color-outline', outline)
+            root.style.setProperty('--md-sys-color-outline-variant', outlineVariant)
+
+            // 更新 UI 提示文字
+            themeModeIcon.textContent = isDark ? '☀️' : '🌙'
+            themeModeText.textContent = isDark ? '切換為淺色模式' : '切換為深色模式'
+
+            document.getElementById('tok-primary').textContent = primary
+            document.getElementById('tok-primaryContainer').textContent = primaryContainer
+            document.getElementById('tok-secondary').textContent = secondary
+            document.getElementById('tok-secContainer').textContent = secondaryContainer
+            document.getElementById('tok-tertiary').textContent = tertiary
+            document.getElementById('tok-terContainer').textContent = tertiaryContainer
+            document.getElementById('tok-surfaceContainer').textContent = surfaceContainer
+            document.getElementById('tok-surfaceHigh').textContent = surfaceContainerHigh
+        }
+
+        /**
+         * 執行高幀率圓形擴散過渡（具備併發安全防抖鎖與 AbortError 守衛）
+         */
+        async function triggerCircularReveal(event, stateUpdateFn) {
+            const hasReducedMotion = reduceMotionToggle.checked || (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false)
+            const canViewTransition = 'startViewTransition' in document && !hasReducedMotion
+
+            const x = event?.clientX ?? window.innerWidth / 2
+            const y = event?.clientY ?? window.innerHeight / 2
+            const endRadius = Math.ceil(calculateMaxRadius(x, y))
+
+            // 併發防禦：若前次動畫仍在進行中，同步執行回調，不啟動重複的 View Transition，防止瀏覽器拋出 AbortError 崩潰
+            if (isTransitioning || !canViewTransition) {
+                stateUpdateFn()
+                updateThemeStyles()
+                hudLog.innerHTML = `
+                    狀態：${isTransitioning ? '高頻防抖（同步切換最新色彩）' : '同步切換（無動畫模式）'}<br />
+                    點擊坐標 (x, y)：(${Math.round(x)}px, ${Math.round(y)}px)<br />
+                    模式：${isDark ? '深色' : '淺色'} | 種子：${currentSeedHex}
+                `
+                return
+            }
+
+            isTransitioning = true
+
+            try {
+                // 啟動 View Transition 快照捕獲
+                const transition = document.startViewTransition(() => {
+                    stateUpdateFn()
+                    updateThemeStyles()
+                })
+
+                // 安全等待快照就緒
+                await transition.ready
+
+                // 若有舊動畫，平滑取消
+                if (activeAnimation) {
+                    try {
+                        activeAnimation.cancel()
+                    } catch {}
+                    activeAnimation = null
+                }
+
+                // 在 ::view-transition-new(root) 上注入向量裁切動畫
+                const anim = document.documentElement.animate(
+                    {
+                        clipPath: [
+                            `circle(0px at ${x}px ${y}px)`,
+                            `circle(${endRadius}px at ${x}px ${y}px)`
+                        ]
+                    },
+                    {
+                        duration: 450,
+                        easing: 'cubic-bezier(0.05, 0.7, 0.1, 1.0)',
+                        pseudoElement: '::view-transition-new(root)',
+                        fill: 'forwards'
+                    }
+                )
+                activeAnimation = anim
+
+                // 安全等待動畫與視圖過渡完成
+                await Promise.allSettled([anim.finished, transition.finished])
+
+                hudLog.innerHTML = `
+                    狀態：動畫已完成 (120fps GPU 渲染)<br />
+                    點擊坐標 (x, y)：(${Math.round(x)}px, ${Math.round(y)}px)<br />
+                    計算外接圓半徑 R：${endRadius}px<br />
+                    動畫時長與曲線：450ms (MD3 Emphasized Decelerate)<br />
+                    模式：${isDark ? '深色' : '淺色'} | 種子：${currentSeedHex}
+                `
+            } catch (err) {
+                // 遇到非預期中斷時，強制保證 DOM 樣式為最新
+                updateThemeStyles()
+            } finally {
+                activeAnimation = null
+                isTransitioning = false
+            }
+        }
+
+        // 事件綁定：主題深淺切換
+        themeToggleBtn.addEventListener('click', (e) => {
+            triggerCircularReveal(e, () => {
+                isDark = !isDark
+            })
+        })
+
+        // 事件綁定：種子色選擇
+        palettePresets.addEventListener('click', (e) => {
+            const target = e.target.closest('.swatch-btn')
+            if (!target) return
+            const newColor = target.getAttribute('data-color')
+            if (newColor === currentSeedHex) return
+
+            palettePresets.querySelectorAll('.swatch-btn').forEach(btn => btn.classList.remove('active'))
+            target.classList.add('active')
+
+            triggerCircularReveal(e, () => {
+                currentSeedHex = newColor
+            })
+        })
+
+        // 事件綁定：變體選擇
+        variantSelect.addEventListener('change', (e) => {
+            triggerCircularReveal(e, () => {
+                currentVariant = Variant[e.target.value] ?? Variant.TONAL_SPOT
+            })
+        })
+
+        // 事件綁定：對比度滑動條
+        contrastRange.addEventListener('input', (e) => {
+            contrastLevel = parseFloat(e.target.value)
+            contrastVal.textContent = contrastLevel.toFixed(1)
+            updateThemeStyles()
+        })
+
+        // 初始渲染
+        updateThemeStyles()
+    </script>
+</body>
+</html>

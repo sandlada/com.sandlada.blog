@@ -8,47 +8,38 @@ const VariantMapping = [
     [5, 'Fidelity'],
     [6, 'Content'],
     [7, 'Rainbow'],
-    [8, 'Fruit Salad']
-] as const
+    [8, 'Fruit Salad'],
+] as const;
 ---
 
 <mdc-basic-dialog id="hct-picker-dialog">
-
     <h3 slot="headline">HCT Picker</h3>
 
     <form slot="content" id="hct-picker-dialog-form" class="content">
-
-        <md-outlined-select name="variant" labeled label="Variant">
+        <mdc-select variant="outlined" name="variant" label="Variant">
             {VariantMapping.map(([value, label]) => (
-                <md-select-option value={value}>
-                    <div slot="headline">{label}</div>
-                </md-select-option>
+                <mdc-select-option value={String(value)}>{label}</mdc-select-option>
             ))}
-        </md-outlined-select>
+        </mdc-select>
 
         <div id="h-preview"></div>
-        <md-slider min="0" max="360" name="h" labeled value="0"></md-slider>
+        <mdc-slider min="0" max="360" name="h" labeled value="0"></mdc-slider>
 
         <div id="c-preview"></div>
-        <md-slider min="0" max="120" name="c" labeled value="60"></md-slider>
+        <mdc-slider min="0" max="120" name="c" labeled value="60"></mdc-slider>
 
         <div id="t-preview"></div>
-        <md-slider min="0" max="100" name="t" labeled value="50"></md-slider>
+        <mdc-slider min="0" max="100" name="t" labeled value="50"></mdc-slider>
 
         <label class="item">
             <span>Contrast Level</span>
-            <md-slider min="-1" max="1" steo="1" name="cl" labeled ticks value="0"></md-slider>
+            <mdc-slider min="-1" max="1" step="1" name="cl" labeled ticks value="0"></mdc-slider>
         </label>
 
-
-        <md-outlined-select name="spec-version" labeled label="Spec Version">
-            <md-select-option value="2021">
-                <div slot="headline">2021</div>
-            </md-select-option>
-            <md-select-option value="2025">
-                <div slot="headline">2025</div>
-            </md-select-option>
-        </md-outlined-select>
+        <mdc-select variant="outlined" name="spec-version" label="Spec Version">
+            <mdc-select-option value="2021">2021</mdc-select-option>
+            <mdc-select-option value="2025">2025</mdc-select-option>
+        </mdc-select>
     </form>
 
     <div slot="actions">
@@ -56,182 +47,202 @@ const VariantMapping = [
             <span>OK</span>
         </mdc-button>
     </div>
-
-
 </mdc-basic-dialog>
 
 <script type="module" is:inline>
-    import { Hct, TonalPalette, hexFromArgb } from '@material/material-color-utilities'
-import { ContextSymbol } from '@sandlada/document-context'
+    import { Hct, TonalPalette, hexFromArgb } from '@material/material-color-utilities';
+    import { select, update } from '@sandlada/document-context';
 
-    document.addEventListener('DOMContentLoaded', () => {
+    document.addEventListener('DOMContentLoaded', async () => {
+        await Promise.all([
+            customElements.whenDefined('mdc-slider'),
+            customElements.whenDefined('mdc-select'),
+            customElements.whenDefined('mdc-select-option'),
+        ]);
+
         /**
          * @type {HTMLFormElement}
          */
-        const form = document.querySelector('#hct-picker-dialog-form')
+        const form = document.querySelector('#hct-picker-dialog-form');
 
-        /** @type {HTMLInputElement} */
-        const hSlider = form.querySelector('md-slider[name="h"]')
-        /** @type {HTMLInputElement} */
-        const cSlider = form.querySelector('md-slider[name="c"]')
-        /** @type {HTMLInputElement} */
-        const tSlider = form.querySelector('md-slider[name="t"]')
-        /** @type {HTMLInputElement} */
-        const clSlider = form.querySelector('md-slider[name="cl"]')
-        /** @type {HTMLInputElement} */
-        const variantSelect = form.querySelector('md-outlined-select[name="variant"]')
-        /** @type {HTMLInputElement} */
-        const specVersionSelect = form.querySelector('md-outlined-select[name="spec-version"]')
+        /** @type {any} */
+        const hSlider = form.querySelector('mdc-slider[name="h"]');
+        /** @type {any} */
+        const cSlider = form.querySelector('mdc-slider[name="c"]');
+        /** @type {any} */
+        const tSlider = form.querySelector('mdc-slider[name="t"]');
+        /** @type {any} */
+        const clSlider = form.querySelector('mdc-slider[name="cl"]');
+        /** @type {any} */
+        const variantSelect = form.querySelector('mdc-select[name="variant"]');
+        /** @type {any} */
+        const specVersionSelect = form.querySelector('mdc-select[name="spec-version"]');
 
         /** @type {HTMLElement} */
-        const hPreview = form.querySelector('#h-preview')
+        const hPreview = form.querySelector('#h-preview');
         /** @type {HTMLElement} */
-        const cPreview = form.querySelector('#c-preview')
+        const cPreview = form.querySelector('#c-preview');
         /** @type {HTMLElement} */
-        const tPreview = form.querySelector('#t-preview')
+        const tPreview = form.querySelector('#t-preview');
 
-        const getHSliderValue = () => parseFloat(hSlider.value)
-        const getCSliderValue = () => parseFloat(cSlider.value)
-        const getTSliderValue = () => parseFloat(tSlider.value)
-        const getClSliderValue = () => parseInt(clSlider.value)
-        const getVariantSelectValue = () => parseInt(variantSelect.value)
-        const getSpecVersionSelectValue = () => parseInt(specVersionSelect.value)
+        const getHSliderValue = () => Number(hSlider.value);
+        const getCSliderValue = () => Number(cSlider.value);
+        const getTSliderValue = () => Number(tSlider.value);
+        const getClSliderValue = () => Number(clSlider.value);
+        const getVariantSelectValue = () => {
+            const parsed = parseInt(variantSelect.value, 10);
+            return Number.isNaN(parsed) ? select((s) => s.variant)(window.__themeSession) : parsed;
+        };
+        const getSpecVersionSelectValue = () => {
+            const parsed = parseInt(specVersionSelect.value, 10);
+            return Number.isNaN(parsed) ? parseInt(select((s) => s.specVersion)(window.__themeSession), 10) : parsed;
+        };
 
         const createHueGradiant = () => {
             return `linear-gradient(to right, ${Array.from({ length: 361 }, (_, i) => {
-                const palette = TonalPalette.fromHct(Hct.from(i, 100, 50))
-                const hexColor = hexFromArgb(palette.tone(50))
-                return hexColor
-            }).join(', ')})`
-        }
+                const palette = TonalPalette.fromHct(Hct.from(i, 100, 50));
+                const hexColor = hexFromArgb(palette.tone(50));
+                return hexColor;
+            }).join(', ')})`;
+        };
         const createChromaGradiant = (h, t) => {
             return `linear-gradient(to right, ${Array.from({ length: 121 }, (_, i) => {
-                const palette = TonalPalette.fromHct(Hct.from(h, i, t))
-                const hexColor = hexFromArgb(palette.tone(50))
-                return hexColor
-            }).join(', ')})`
-        }
+                const palette = TonalPalette.fromHct(Hct.from(h, i, t));
+                const hexColor = hexFromArgb(palette.tone(50));
+                return hexColor;
+            }).join(', ')})`;
+        };
         const createToneGradiant = (h, c) => {
             return `linear-gradient(to right, ${Array.from({ length: 101 }, (_, i) => {
-                const palette = TonalPalette.fromHct(Hct.from(h, c, i))
-                const hexColor = hexFromArgb(palette.tone(50))
-                return hexColor
-            }).join(', ')})`
-        }
+                const palette = TonalPalette.fromHct(Hct.from(h, c, i));
+                const hexColor = hexFromArgb(palette.tone(50));
+                return hexColor;
+            }).join(', ')})`;
+        };
 
-        let timer = null
+        let timer = null;
         const updateColor = (skipThemeGeneration = false) => {
-            if(timer) {
-                clearTimeout(timer)
-                timer = null
+            if (timer) {
+                clearTimeout(timer);
+                timer = null;
             }
 
             timer = setTimeout(() => {
                 /** Update Previews */
-                const h = getHSliderValue()
-                const c = getCSliderValue()
-                const t = getTSliderValue()
+                const h = getHSliderValue();
+                const c = getCSliderValue();
+                const t = getTSliderValue();
+                if (Number.isNaN(h) || Number.isNaN(c) || Number.isNaN(t)) return;
 
-                if(!hPreview.hasAttribute('already-updated')) {
-                    hPreview.style.setProperty('background', createHueGradiant())
-                    hPreview.setAttribute('already-updated', '')
+                if (!hPreview.hasAttribute('already-updated')) {
+                    hPreview.style.setProperty('background', createHueGradiant());
+                    hPreview.setAttribute('already-updated', '');
                 }
-                cPreview.style.setProperty('background', createChromaGradiant(h, t))
-                tPreview.style.setProperty('background', createToneGradiant(h, c))
+                cPreview.style.setProperty('background', createChromaGradiant(h, t));
+                tPreview.style.setProperty('background', createToneGradiant(h, c));
 
                 /** Update Config */
-                const paletteArgb = Hct.from(h, c, t).toInt()
-                document[ContextSymbol].getThemeConfig().sourceColorArgb = paletteArgb
-                const cl = getClSliderValue()
-                document[ContextSymbol].getThemeConfig().contrastLevel = cl
-                const variant = getVariantSelectValue()
-                document[ContextSymbol].getThemeConfig().variant = variant
-                const specVersion = getSpecVersionSelectValue()
-                document[ContextSymbol].getThemeConfig().specVersion = specVersion.toString()
+                const paletteArgb = Hct.from(h, c, t).toInt();
+                const cl = getClSliderValue();
+                const variant = getVariantSelectValue();
+                const specVersion = getSpecVersionSelectValue();
+
+                update({
+                    sourceColorArgb: paletteArgb,
+                    contrastLevel: Number.isNaN(cl) ? 0 : cl,
+                    variant: Number.isNaN(variant) ? 2 : variant,
+                    specVersion: Number.isNaN(specVersion) ? '2025' : specVersion.toString(),
+                })(window.__themeSession);
 
                 /** Generation */
-                if(skipThemeGeneration)  return
-
-                document[ContextSymbol].updateThemeConfig({
-                    sourceColorArgb: paletteArgb,
-                    contrastLevel: cl,
-                    variant: variant,
-                    specVersion: specVersion.toString()
-                })
-                document[ContextSymbol].saveThemeConfig('theme-config')
-                document.dispatchEvent(new Event('theme:generate'))
-
-                if(timer) {
-                    clearTimeout(timer)
-                    timer = null
+                if (!skipThemeGeneration) {
+                    document.dispatchEvent(new Event('theme:generate'));
                 }
-            }, 25)
-        }
+
+                if (timer) {
+                    clearTimeout(timer);
+                    timer = null;
+                }
+            }, 25);
+        };
 
         const updateSliderAndPreviewHiddenAttribute = () => {
-            const variant = getVariantSelectValue()
+            const variant = getVariantSelectValue();
             /**
              * @typedef {'enabled' | 'disabled' | 'disabled-and-hidden'} HctState
              * @type {[HctState, HctState, HctState]}
              * */
-            let hctState = ['enabled', 'enabled', 'enabled']
-            switch(variant) {
+            let hctState = ['enabled', 'enabled', 'enabled'];
+            switch (variant) {
                 case 0: // Monochrome
-                    hctState = ['disabled-and-hidden', 'disabled-and-hidden', 'disabled-and-hidden']
-                    break
+                    hctState = ['disabled-and-hidden', 'disabled-and-hidden', 'disabled-and-hidden'];
+                    break;
                 case 1: // Neutral
-                    hctState = ['enabled', 'disabled-and-hidden', 'disabled-and-hidden']
-                    break
+                    hctState = ['enabled', 'disabled-and-hidden', 'disabled-and-hidden'];
+                    break;
                 case 2: // Tonal Spot
-                    hctState = ['enabled', 'disabled-and-hidden', 'disabled-and-hidden']
-                    break
+                    hctState = ['enabled', 'disabled-and-hidden', 'disabled-and-hidden'];
+                    break;
                 case 3: // Vibrant
-                    hctState = ['enabled', 'disabled-and-hidden', 'disabled-and-hidden']
-                    break
+                    hctState = ['enabled', 'disabled-and-hidden', 'disabled-and-hidden'];
+                    break;
                 case 4: // Expressive
-                    hctState = ['enabled', 'disabled-and-hidden', 'disabled-and-hidden']
-                    break
+                    hctState = ['enabled', 'disabled-and-hidden', 'disabled-and-hidden'];
+                    break;
                 case 5: // Fidelity
-                    hctState = ['enabled', 'enabled', 'enabled']
-                    break
+                    hctState = ['enabled', 'enabled', 'enabled'];
+                    break;
                 case 6: // Content
-                    hctState = ['enabled', 'enabled', 'enabled']
-                    break
+                    hctState = ['enabled', 'enabled', 'enabled'];
+                    break;
                 case 7: // Rainbow
-                    hctState = ['enabled', 'disabled-and-hidden', 'disabled-and-hidden']
-                    break
+                    hctState = ['enabled', 'disabled-and-hidden', 'disabled-and-hidden'];
+                    break;
                 case 8: // Fruit Salad
-                    hctState = ['enabled', 'disabled-and-hidden', 'disabled-and-hidden']
-                    break
+                    hctState = ['enabled', 'disabled-and-hidden', 'disabled-and-hidden'];
+                    break;
             }
 
-            hSlider.toggleAttribute('hidden', hctState[0] === 'disabled-and-hidden')
-            hPreview.toggleAttribute('hidden', hctState[0] === 'disabled-and-hidden')
-            cSlider.toggleAttribute('hidden', hctState[1] === 'disabled-and-hidden')
-            cPreview.toggleAttribute('hidden', hctState[1] === 'disabled-and-hidden')
-            tSlider.toggleAttribute('hidden', hctState[2] === 'disabled-and-hidden')
-            tPreview.toggleAttribute('hidden', hctState[2] === 'disabled-and-hidden')
-        }
+            hSlider.toggleAttribute('hidden', hctState[0] === 'disabled-and-hidden');
+            hPreview.toggleAttribute('hidden', hctState[0] === 'disabled-and-hidden');
+            cSlider.toggleAttribute('hidden', hctState[1] === 'disabled-and-hidden');
+            cPreview.toggleAttribute('hidden', hctState[1] === 'disabled-and-hidden');
+            tSlider.toggleAttribute('hidden', hctState[2] === 'disabled-and-hidden');
+            tPreview.toggleAttribute('hidden', hctState[2] === 'disabled-and-hidden');
+        };
 
         // Theme Config
-        form.addEventListener('input', () => updateColor(false))
+        form.addEventListener('input', () => updateColor(false));
+        form.addEventListener('change', () => updateColor(false));
+        form.addEventListener('submit', (e) => {
+            e.preventDefault();
+            const dialog = document.getElementById('hct-picker-dialog');
+            if (dialog && typeof dialog.close === 'function') {
+                dialog.close();
+            }
+        });
 
         // Variant and HCT
         variantSelect.addEventListener('change', () => {
-            updateSliderAndPreviewHiddenAttribute()
-        })
+            updateSliderAndPreviewHiddenAttribute();
+        });
 
         // Init
-        const sourceColorHctArray = Hct.fromInt(document[ContextSymbol].getThemeConfig().sourceColorArgb)
-        hSlider.value = sourceColorHctArray.hue.toString()
-        cSlider.value = sourceColorHctArray.chroma.toString()
-        tSlider.value = sourceColorHctArray.tone.toString()
-        clSlider.value = document[ContextSymbol].getThemeConfig().contrastLevel.toString()
-        variantSelect.selectIndex(document[ContextSymbol].getThemeConfig().variant)
-        specVersionSelect.selectIndex(document[ContextSymbol].getThemeConfig().specVersion === "2021" ? 0 : 1)
-        updateColor(true)
-        updateSliderAndPreviewHiddenAttribute()
-    })
+        const sourceColorHctArray = Hct.fromInt(select((s) => s.sourceColorArgb)(window.__themeSession));
+        hSlider.value = sourceColorHctArray.hue;
+        cSlider.value = sourceColorHctArray.chroma;
+        tSlider.value = sourceColorHctArray.tone;
+        clSlider.value = select((s) => s.contrastLevel)(window.__themeSession);
+
+        const initialVariant = select((s) => s.variant)(window.__themeSession);
+        const initialSpecVersion = select((s) => s.specVersion)(window.__themeSession);
+        variantSelect.value = String(initialVariant);
+        specVersionSelect.value = String(initialSpecVersion);
+        await Promise.all([variantSelect.updateComplete, specVersionSelect.updateComplete]);
+
+        updateColor(true);
+        updateSliderAndPreviewHiddenAttribute();
+    });
 </script>
 
 <script is:inline>
@@ -239,12 +250,12 @@ import { ContextSymbol } from '@sandlada/document-context'
         /**
          * @type {HTMLElement}
          */
-        const dialog = document.querySelector('mdc-basic-dialog')
+        const dialog = document.getElementById('hct-picker-dialog');
 
         document.addEventListener('hct-picker-dialog:open', () => {
-            dialog.show()
-        })
-    })
+            dialog.show();
+        });
+    });
 </script>
 
 <style>
@@ -255,7 +266,9 @@ import { ContextSymbol } from '@sandlada/document-context'
         flex-direction: column;
     }
 
-    #h-preview, #c-preview, #t-preview {
+    #h-preview,
+    #c-preview,
+    #t-preview {
         width: 100%;
         height: 24px;
         margin-bottom: 8px;
@@ -266,17 +279,16 @@ import { ContextSymbol } from '@sandlada/document-context'
         margin-block-start: 12px;
         display: flex;
         flex-direction: column;
-        &>span {
+        & > span {
             padding-inline-start: 16px;
             @apply label-medium;
         }
     }
 
-    [name="variant"] {
+    [name='variant'] {
         margin-bottom: 16px;
     }
-    [name="spec-version"] {
+    [name='spec-version'] {
         margin-top: 16px;
     }
-
 </style>

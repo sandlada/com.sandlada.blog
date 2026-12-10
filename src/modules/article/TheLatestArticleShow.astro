@@ -13,15 +13,19 @@ const theOthers = theLatestArticle.slice(1)
 ---
 
 <div class="grid grid-cols-1 lg:grid-cols-3 gap-2">
-    <a class="article-show-item lg:col-span-3" tabindex="0" target="_self" href={`/article/${theFirst.data.id}/`}>
-        {
-            theFirst.data.cover.image && <Image src={theFirst.data.cover.image} alt={theFirst.data.cover.alt} class="cover-image" width={1280} height={640}></Image>
-        }
-        <h3 class="title title-small md:title-medium lg:title-large line-clamp-2">{ theFirst.data.meta.title }</h3>
-        <p class="description body-small md:body-medium lg:body-large line-clamp-2">{ theFirst.data.meta.description }</p>
-        <p class="author label-small md:label-medium lg:label-large">{ theFirst.data.meta.author }</p>
-        <mdc-focus-ring></mdc-focus-ring>
-    </a>
+    {
+        theFirst && (
+            <a class="article-show-item lg:col-span-3" tabindex="0" target="_self" href={`/article/${theFirst.data.id}/`}>
+                {
+                    theFirst.data.cover.image && <Image src={theFirst.data.cover.image} alt={theFirst.data.cover.alt} class="cover-image" width={1280} height={640}></Image>
+                }
+                <h3 class="title title-small md:title-medium lg:title-large line-clamp-2">{ theFirst.data.meta.title }</h3>
+                <p class="description body-small md:body-medium lg:body-large line-clamp-2">{ theFirst.data.meta.description }</p>
+                <p class="author label-small md:label-medium lg:label-large">{ theFirst.data.meta.author }</p>
+                <mdc-focus-ring></mdc-focus-ring>
+            </a>
+        )
+    }
 
     {
         theOthers.map(article => (
