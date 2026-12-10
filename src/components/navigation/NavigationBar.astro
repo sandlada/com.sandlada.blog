@@ -15,16 +15,17 @@ const links = Object.values(NavigationLinkRecord);
     }
 </mdc-navigation-bar>
 
-<script is:inline>
-    document.addEventListener('DOMContentLoaded', async () => {
+<script>
+    document.addEventListener('astro:page-load', async () => {
         await customElements.whenDefined('mdc-navigation-tab');
         const pathname = location.pathname;
-        /** @type {NodeListOf<HTMLElement>} */
-        const tabs = document.querySelectorAll(`mdc-navigation-bar mdc-navigation-tab[name="navigation-bar-group"]`);
+        const tabs = document.querySelectorAll<HTMLElement>(`mdc-navigation-bar mdc-navigation-tab[name="navigation-bar-group"]`);
 
         tabs.forEach((tab) => {
             if (tab.getAttribute('href') === pathname) {
                 tab.setAttribute('checked', '');
+            } else {
+                tab.removeAttribute('checked');
             }
         });
     });

@@ -24,7 +24,12 @@
 
     const getDocumentElementWidth = () => document.documentElement.clientWidth;
 
+    let resizeObserver: ResizeObserver | null = null;
+
     const handleInit = () => {
+        resizeObserver?.disconnect();
+        resizeObserver = null;
+
         const bar = document.querySelector(`#nav-bar>mdc-navigation-bar`) as MDCNavigationBar | null;
         if (!bar) return;
 
@@ -37,7 +42,7 @@
 
         barHorizontal.notify(width <= 1200 && width >= 840);
 
-        const resizeObserve = new ResizeObserver((entries) => {
+        resizeObserver = new ResizeObserver((entries) => {
             if (!entries[0]) return;
             const w = entries[0].contentRect.width;
 
@@ -49,10 +54,10 @@
             }
         });
 
-        resizeObserve.observe(document.documentElement);
+        resizeObserver.observe(document.documentElement);
     };
 
-    document.addEventListener('DOMContentLoaded', handleInit);
+    document.addEventListener('astro:page-load', handleInit);
 </script>
 
 <style>

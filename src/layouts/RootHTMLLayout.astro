@@ -1,4 +1,5 @@
 ---
+import { ClientRouter } from 'astro:transitions';
 import HtmlFontController from '../components/font/HtmlFontController.astro';
 import '../styles/global.css';
 
@@ -339,8 +340,12 @@ const { font = 'sans', lang = 'zh-Hant', language = 'traditional-chinese', autoG
         <slot name="before-head" />
         <slot name="head" />
         <slot name="after-head" />
+        <ClientRouter />
     </head>
     <body>
+        <div id="navigation-loading-overlay" class="navigation-loading-overlay" transition:persist aria-hidden="true">
+            <mdc-expressive-progress-indicator id="navigation-loading-progress" variant="linear" indeterminate></mdc-expressive-progress-indicator>
+        </div>
         <slot name="before-body" />
         <slot name="body" />
         <slot name="after-body" />
@@ -352,6 +357,7 @@ const { font = 'sans', lang = 'zh-Hant', language = 'traditional-chinese', autoG
     import '@sandlada/mdc/components/button';
     import '@sandlada/mdc/components/dialog';
     import '@sandlada/mdc/components/elevation';
+    import '@sandlada/mdc/components/expressive-progress-indicator';
     import '@sandlada/mdc/components/focus-ring';
     import '@sandlada/mdc/components/icon';
     import '@sandlada/mdc/components/icon-button';
@@ -361,6 +367,121 @@ const { font = 'sans', lang = 'zh-Hant', language = 'traditional-chinese', autoG
     import '@sandlada/mdc/components/on-this-page';
     import '@sandlada/mdc/components/radio-button';
     import '@sandlada/mdc/components/ripple';
+    import '@sandlada/mdc/components/search';
     import '@sandlada/mdc/components/select';
     import '@sandlada/mdc/components/slider';
+    import { navigate } from 'astro:transitions/client';
+
+    let isInitialLoad = true;
+
+    const getLoadingOverlay = () => document.getElementById('navigation-loading-overlay');
+
+    const showLoadingOverlay = () => {
+        const overlay = getLoadingOverlay();
+        if (!overlay) return;
+        overlay.classList.add('is-loading');
+        overlay.setAttribute('aria-hidden', 'false');
+    };
+
+    const hideLoadingOverlay = () => {
+        const overlay = getLoadingOverlay();
+        if (!overlay) return;
+        overlay.classList.remove('is-loading');
+        overlay.setAttribute('aria-hidden', 'true');
+    };
+
+    document.addEventListener('astro:before-preparation', () => {
+        showLoadingOverlay();
+    });
+
+    document.addEventListener('astro:before-swap', (event) => {
+        const currentIsDark = document.documentElement.hasAttribute('dark');
+        if (currentIsDark) {
+            event.newDocument.documentElement.setAttribute('dark', '');
+        } else {
+            event.newDocument.documentElement.removeAttribute('dark');
+        }
+
+        const currentFont = document.documentElement.getAttribute('data-font-style');
+        if (currentFont) {
+            event.newDocument.documentElement.setAttribute('data-font-style', currentFont);
+        }
+    });
+
+    document.addEventListener('astro:page-load', () => {
+        hideLoadingOverlay();
+
+        if (isInitialLoad) {
+            isInitialLoad = false;
+            return;
+        }
+
+        if (!document.querySelector('#article-cover-image')) {
+            document.dispatchEvent(new Event('theme:generate'));
+        }
+    });
+
+    window.addEventListener('pageshow', () => {
+        hideLoadingOverlay();
+    });
+
+    document.addEventListener('click', (event) => {
+        if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+            return;
+        }
+
+        const tab = (event.target as Element | null)?.closest?.('mdc-navigation-tab[href]');
+        if (!tab) return;
+
+        const href = tab.getAttribute('href');
+        const target = tab.getAttribute('target');
+        if (!href || (target && target !== '_self')) return;
+
+        const url = new URL(href, location.href);
+        if (url.origin !== location.origin) return;
+
+        event.preventDefault();
+
+        const isCurrentRoute = url.pathname === location.pathname && url.search === location.search && (!url.hash || url.hash === location.hash);
+        if (tab.hasAttribute('checked') || isCurrentRoute) {
+            const scrollContainer = document.querySelector('#navigable-page-container > main.content');
+            if (scrollContainer && scrollContainer.scrollTop > 0) {
+                scrollContainer.scrollTo({ top: 0, behavior: 'smooth' });
+            } else {
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+            }
+            return;
+        }
+
+        navigate(url.pathname + url.search + url.hash, { sourceElement: tab });
+    }, { capture: true });
 </script>
+
+<style is:global>
+    .navigation-loading-overlay {
+        position: fixed;
+        inset: 0;
+        z-index: 9999;
+        background: color-mix(in srgb, var(--md-sys-color-scrim, #000) 32%, transparent);
+        opacity: 0;
+        visibility: hidden;
+        pointer-events: none;
+        transition:
+            opacity 150ms cubic-bezier(0.2, 0, 0, 1),
+            visibility 150ms cubic-bezier(0.2, 0, 0, 1);
+    }
+
+    .navigation-loading-overlay.is-loading {
+        opacity: 1;
+        visibility: visible;
+        pointer-events: auto;
+    }
+
+    #navigation-loading-progress {
+        position: fixed;
+        top: 0;
+        left: 0;
+        right: 0;
+        width: 100%;
+    }
+</style>
