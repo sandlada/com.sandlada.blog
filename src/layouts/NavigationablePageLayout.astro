@@ -3,11 +3,11 @@
 ---
 
 <div class="navigable-page-container" id="navigable-page-container">
-    <span class="rail" id="nav-rail">
+    <span class="rail" id="nav-rail" transition:persist="nav-rail" transition:name="nav-rail" transition:animate="none">
         <slot name="navigation-rail" />
     </span>
 
-    <span class="bar" id="nav-bar">
+    <span class="bar" id="nav-bar" transition:persist="nav-bar" transition:name="nav-bar" transition:animate="none">
         <slot name="navigation-bar" />
     </span>
 
