@@ -38,6 +38,10 @@ npx astro check
 # 產生全新 nanoid（用於新文章的 id 欄位）
 npm run guid
 
+# 執行單元與內容測試 (Vitest)
+npm test
+npm run test:content
+
 # 打包 runtime theme 相關 vendor 依賴
 npm run bundle:vendor    # 同時打包 dc 與 mcu
 npm run bundle:dc        # 打包 document-context
@@ -179,7 +183,49 @@ references:
 
 ---
 
-## 5. Agent 工作與協同指南 (Agent Guidelines)
+## 5. 工程與架構規範 (Engineering & Architecture Standards)
+
+### 5.1 程式碼設計與品質原則
+
+- **FP (Functional Programming)**：優先採用純函數、不可變資料結構與聲明式資料轉換，避免共享可變狀態與隱藏副作用；將 I/O 與狀態變更推至系統邊界。
+- **Cyclomatic Complexity**：保持低圈複雜度與淺層巢狀；優先使用 Early Return、查表映射或策略分派取代深層 `if/else` 與複雜 `switch`。
+- **Data Clumps**：禁止在多個函數或模組間反覆傳遞同一組散落參數，應收斂為具語義的值物件或結構型別。
+- **God Objects**：禁止單一類別、模組或檔案承擔過多職責與狀態；依單一職責拆分為高內聚的小型模組。
+- **Shotgun Surgery**：單一業務規則變更不應牽動大量分散檔案；相關邏輯必須集中內聚於所屬模組。
+- **Primitive Obsession**：禁止以裸原始型別直接承載具領域語義或約束的值；優先使用 Branded Types、Union Types、Value Objects 或 Schema 進行建模。
+- **Feature Envy**：函數若頻繁讀取並計算另一模組的資料結構，應將該邏輯歸位至資料所屬的領域模組中。
+
+### 5.2 領域建模與系統邊界
+
+- **SSOT (Single Source of Truth)**：所有 Schema、常數、配置與業務規則僅在唯一權威位置定義，衍生資料由其推導，嚴禁多處重複定義或手動同步。
+- **Illegal States Unrepresentable**：善用 TypeScript Discriminated Unions、嚴格型別約束與 Schema 校驗，在編譯期與邊界驗證期排除非法狀態組合，禁止以多個鬆散可選欄位拼湊互斥狀態。
+- **Bounded Context**：明確劃分系統邊界（例如文章內容領域、運行時主題系統、UI 組件層、建構與腳本工具），上下文之間透過公開契約互動，不直接耦合內部實作。
+- **Anti-Corruption Layer**：對接外部依賴、第三方套件、CDN 資源、原始 Frontmatter 或瀏覽器宿主環境時，必須經過適配與轉換層校驗映射，防止外部資料模型滲透內部領域。
+
+### 5.3 錯誤處理策略
+
+- **Fail-Fast**：在系統邊界與函數入口即時校驗前置條件與不變量；一旦不符合預期，立即顯式拋錯終止。
+- **Zero Fallbacks**：嚴禁靜默吞掉錯誤、使用無根據的預設值兜底或隱式降級掩蓋問題；關鍵配置缺失或無效輸入必須顯式失敗。
+
+---
+
+## 6. 測試與版本控制規範 (Testing & Version Control)
+
+### 6.1 測試規範
+
+- **TDD & Black-Box Testing**：新功能開發與重構遵循測試驅動開發（Red-Green-Refactor）；測試只驗證公開契約、輸入輸出與可觀測行為，不耦合私有實作細節。
+- **Test Pyramid**：測試分層遵循測試金字塔，以大量快速、無副作用的單元測試為基礎，輔以適量模組整合測試，僅在關鍵路徑保留少量端到端驗證。
+
+### 6.2 版本控制 (Version Control)
+
+- **Commit Message**：嚴格遵循 Conventional Commits 格式 `{type}: {message}` 或 `{type}({scope}): {message}`，其中 `scope` 為選填，`type` 限用：
+  `feat | chore | docs | refactor | fix | ai | test | extension`
+- **分支命名**：採用 `{type}/{name}` 格式（例如 `feat/article-toc`、`fix/theme-init`）。
+- **暫存紀律**：每次提交僅精準暫存目標檔案（`git add <file>...`），**嚴禁使用 `git add -A` 或 `git add .`**。
+
+---
+
+## 7. Agent 工作與協同指南 (Agent Guidelines)
 
 1. **新建與編寫文章時**：
    - 先透過 `npm run guid` 獲取一個新的 `nanoid`。

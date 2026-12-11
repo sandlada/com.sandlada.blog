@@ -16,12 +16,15 @@ npm run preview          # preview the built site locally
 npm run astro ...        # pass-through to Astro CLI (e.g. astro check)
 npm run guid             # print a fresh nanoid (use as an article id)
 
+npm run test             # run Vitest unit and content tests
+npm run test:content     # run article content tests only
+
 npm run bundle:dc        # rebuild public/vendor/document-context.js from scripts/dc-entry.js
 npm run bundle:mcu       # rebuild public/vendor/material-color-utilities.js from scripts/mcu-entry.js
 npm run bundle:vendor    # run both bundles above
 ```
 
-There is no automated test suite — verification is `npm run dev` + manual review, and `astro check` for type validation.
+Automated tests run via Vitest (`vitest.config.ts`); run `npm test` alongside `npx astro check` for verification.
 
 ## Architecture
 
@@ -95,3 +98,10 @@ Static facade over `getCollection('articles')`:
 - VS Code: `astro-build.astro-vscode` recommended.
 - The site uses trailing slashes everywhere (`trailingSlash: "always"`).
 - The `.env` file holds Cloudflare R2 credentials for `upload-articles.js` / `download-articles.js`; never commit secrets.
+
+## Engineering, Testing & Version Control Standards
+
+- **Design & Architecture**: Prefer FP (pure functions, immutable data, isolated I/O boundaries); keep Cyclomatic Complexity low; eliminate Data Clumps, God Objects, Shotgun Surgery, Primitive Obsession, and Feature Envy. Enforce SSOT, Illegal States Unrepresentable, Bounded Contexts, and Anti-Corruption Layers at external boundaries.
+- **Error Handling**: Fail-Fast with Zero Fallbacks — validate preconditions at boundaries and throw explicitly instead of silent defaults or degraded fallbacks.
+- **Testing**: Follow TDD & Black-Box Testing (test public contracts and observable behavior, not private internals) structured around the Test Pyramid.
+- **Version Control**: Conventional Commits `{type}: {message}` or `{type}({scope}): {message}` (`type`: `feat | chore | docs | refactor | fix | ai | test | extension`, optional `scope`); branches `{type}/{name}`; stage only target files (`git add <file>...`), never `git add -A` or `git add .`.
