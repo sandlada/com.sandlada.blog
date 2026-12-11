@@ -1,12 +1,10 @@
 ---
-import { NavigationLinkRecord } from './navigation-link';
-
-const links = Object.values(NavigationLinkRecord);
+import { NAVIGATION_LINKS } from '../model/navigation-links';
 ---
 
 <mdc-navigation-bar navigation-scope="app-nav" class="bar">
     {
-        links.map(({ label, activeIcon, inactiveIcon, href }) => (
+        NAVIGATION_LINKS.map(({ label, activeIcon, inactiveIcon, href }) => (
             <mdc-navigation-tab navigation-scope="app-nav" variant="bar-horizontal" href={href} name="navigation-bar-group" value={href} label={label}>
                 <mdc-icon slot="active-icon" set:html={activeIcon} />
                 <mdc-icon slot="inactive-icon" set:html={inactiveIcon} />

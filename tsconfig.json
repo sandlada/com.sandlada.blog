@@ -14,10 +14,10 @@
         "baseUrl": ".",
         "paths": {
             "@/*": ["src/*"],
-            "@components/*": ["src/components/*"],
+            "@features/*": ["src/features/*"],
+            "@shared/*": ["src/shared/*"],
             "@layouts/*": ["src/layouts/*"],
             "@pages/*": ["src/pages/*"],
-            "@modules/*": ["src/modules/*"],
             "@content/*": ["src/content/*"],
             "@styles/*": ["src/styles/*"],
             "@assets/*": ["src/assets/*"]

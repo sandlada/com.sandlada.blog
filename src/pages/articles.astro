@@ -2,16 +2,17 @@
 import PageMeta from '@sandlada/astro-page-meta';
 import BlogIcon from '../../public/blog-icon.svg';
 import WebsiteCover from '../../public/website-cover.png';
-import NavigationBar from '../components/navigation/NavigationBar.astro';
-import NavigationRail from '../components/navigation/NavigationRail.astro';
-import PageFooter from '../components/page-footer/PageFooter.astro';
-import PageHeader from '../components/page-header/PageHeader.astro';
-import SearchBar from '../components/search-bar/SearchBar.astro';
+import NavigationBar from '../features/navigation/components/NavigationBar.astro';
+import NavigationRail from '../features/navigation/components/NavigationRail.astro';
+import PageFooter from '../features/site-chrome/components/PageFooter.astro';
+import PageHeader from '../features/site-chrome/components/PageHeader.astro';
+import SearchBar from '../features/site-chrome/components/SearchBar.astro';
 import NavigationablePageLayout from '../layouts/NavigationablePageLayout.astro';
 import RootHTMLLayout from '../layouts/RootHTMLLayout.astro';
-import { Article } from '../modules/article/Article';
+import { getAllArticles } from '../features/article/data/get-all-articles';
+import { filterVisibleArticles } from '../features/article/model/filter-visible-articles';
 
-const articles = (await Article.GetAllArticles()).filter((article) => article.data.status.isVisible);
+const articles = filterVisibleArticles(await getAllArticles());
 
 const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
 ---

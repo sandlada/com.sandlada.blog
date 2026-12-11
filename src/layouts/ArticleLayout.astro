@@ -1,108 +1,58 @@
 ---
-import { type CollectionEntry } from 'astro:content';
 import type { MarkdownHeading } from 'astro';
-import ArticleOverview from '../modules/article-page/ArticleOverview.astro';
-import ArticlePage from '../modules/article-page/ArticlePage.astro';
+import ArticleOverview from '../features/article-page/components/ArticleOverview.astro';
+import ArticlePage from '../features/article-page/components/ArticlePage.astro';
 import PageMeta from '@sandlada/astro-page-meta';
-import ArticleImage from '../modules/article-page/ArticleImage.astro';
-import ArticleShareButton from '../modules/article-page/ArticleShareButton.astro';
-import ArticleHeading from '../modules/article-page/ArticleHeading.astro';
-import HeadingNavigator from '../modules/article-page/HeadingNavigator.astro';
-import ArticleFontRadioGroup from '../modules/article-page/ArticleFontRadioGroup.astro';
-import ArticleOutline from '../modules/article-page/ArticleOutline.astro';
-import RelatedArticles from '../modules/article-page/RelatedArticles.astro';
-import ReferencesSection from '../modules/article-page/ReferencesSection.astro';
+import ArticleImage from '../features/article-page/components/ArticleImage.astro';
+import ArticleShareButton from '../features/article-page/components/ArticleShareButton.astro';
+import ArticleHeading from '../features/article-page/components/ArticleHeading.astro';
+import HeadingNavigator from '../features/article-page/components/HeadingNavigator.astro';
+import ArticleFontRadioGroup from '../features/article-page/components/ArticleFontRadioGroup.astro';
+import ArticleOutline from '../features/article-page/components/ArticleOutline.astro';
+import RelatedArticles from '../features/article-page/components/RelatedArticles.astro';
+import ReferencesSection from '../features/article-page/components/ReferencesSection.astro';
 import RootHTMLLayout from './RootHTMLLayout.astro';
-import PageHeader from '../components/page-header/PageHeader.astro';
-import PageFooter from '../components/page-footer/PageFooter.astro';
+import PageHeader from '../features/site-chrome/components/PageHeader.astro';
+import PageFooter from '../features/site-chrome/components/PageFooter.astro';
 import BlogIcon from '../../public/blog-icon.svg';
 import WebsiteCover from '../../public/website-cover.png';
+import type { ArticleEntry, ResolvedReference } from '../features/article/model/types';
+import { mapArticleLanguage } from '../features/article-page/model/map-article-language';
+import { mapOgLocale } from '../features/article-page/model/map-og-locale';
+import { buildArticleJsonLd } from '../features/article-page/model/build-article-json-ld';
 
 interface Props {
-    entry: CollectionEntry<'articles'>;
+    entry: ArticleEntry;
     Content: any;
     headings: MarkdownHeading[];
-    relatedArticles: CollectionEntry<'articles'>[];
-    resolvedReferences: Array<{ id?: string | undefined; url?: string | undefined; article: CollectionEntry<'articles'> | null }>;
+    relatedArticles: ArticleEntry[];
+    resolvedReferences: ResolvedReference[];
 }
 
 const {
-    entry: {
-        data: {
-            category,
-            cover,
-            hasOverview,
-            meta: { author, authors, description, keywords, language, title, createdAt, updatedAt, publishedAt },
-            overview,
-            order,
-            hasCover,
-            id,
-            status: { isVisible, isDraft, isFeatured },
-            related,
-            references,
-        },
-    },
+    entry,
     Content,
     headings,
     relatedArticles,
     resolvedReferences,
 } = Astro.props;
 
-const getLanguageString = (lang: string) => {
-    switch (lang) {
-        case 'zh-Hans':
-            return 'simplified-chinese';
-        case 'zh-Hant':
-            return 'traditional-chinese';
-        case 'en':
-            return 'english';
-        default:
-            return lang;
-    }
-};
-
-const getOgLocale = (lang: string) => {
-    switch (lang) {
-        case 'zh-TW':
-        case 'zh-Hant':
-            return 'zh_TW';
-        case 'zh-CN':
-        case 'zh-Hans':
-            return 'zh_CN';
-        case 'en':
-        case 'en-US':
-            return 'en_US';
-        case 'en-GB':
-            return 'en_GB';
-        default:
-            return lang.replace('-', '_');
-    }
-};
+const {
+    data: {
+        cover,
+        hasOverview,
+        meta: { author, authors, description, keywords, language, title, updatedAt, publishedAt },
+        overview,
+        hasCover,
+        status: { isVisible },
+    },
+} = entry;
 
 const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
-const jsonLd = {
-    '@context': 'https://schema.org',
-    '@type': 'Article',
-    headline: title,
-    description: description,
-    image: hasCover ? cover.image!.src : WebsiteCover.src,
-    author: authors.length > 1
-        ? authors.map((name) => ({ '@type': 'Person', name }))
-        : {
-              '@type': 'Person',
-              name: authors[0] ?? author,
-          },
-    publisher: {
-        '@type': 'Organization',
-        name: "Kai Orion's Blog",
-    },
-    datePublished: publishedAt.toISOString(),
-    dateModified: updatedAt.toISOString(),
-    keywords: keywords.join(', '),
-};
+const jsonLd = buildArticleJsonLd(entry, WebsiteCover.src);
 ---
 
-<RootHTMLLayout autoGenerateTheme={false} lang={getLanguageString(language)}>
+<RootHTMLLayout autoGenerateTheme={false} lang={mapArticleLanguage(language)}>
     <script slot="before-head" type="application/ld+json" set:html={JSON.stringify(jsonLd)} />
 
     <PageMeta
@@ -114,7 +64,7 @@ const jsonLd = {
         applicationName="Kai Orion's Blog"
         ogSiteName="Kai Orion's Blog"
         url={canonicalUrl.href}
-        ogLocale={getOgLocale(language)}
+        ogLocale={mapOgLocale(language)}
         ogType="article"
         ogArticleTag={keywords}
         ogArticleAuthor={authors[0] ?? author}

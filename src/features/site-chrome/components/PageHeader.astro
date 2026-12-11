@@ -1,7 +1,7 @@
 ---
-import SwitchThemeIconButton from '../../modules/SwitchThemeIconButton.astro'
-import HctPickerDialog from '../hct-picker/HctPickerDialog.astro'
-import HctPickerIconButton from '../hct-picker/HctPickerIconButton.astro'
+import SwitchThemeIconButton from '../../theme/components/SwitchThemeIconButton.astro'
+import HctPickerDialog from '../../theme/components/HctPickerDialog.astro'
+import HctPickerIconButton from '../../theme/components/HctPickerIconButton.astro'
 ---
 
 <header class="page-header" id="page-header">
@@ -27,7 +27,7 @@ import HctPickerIconButton from '../hct-picker/HctPickerIconButton.astro'
 
 <style>
     @reference "tailwindcss";
-    @reference "../../styles/global.css";
+    @reference "../../../styles/global.css";
 
     .page-header {
         position: relative;

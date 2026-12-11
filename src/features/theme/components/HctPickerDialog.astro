@@ -1,15 +1,5 @@
 ---
-const VariantMapping = [
-    [0, 'Monochrome'],
-    [1, 'Neutral'],
-    [2, 'Tonal Spot'],
-    [3, 'Vibrant'],
-    [4, 'Expressive'],
-    [5, 'Fidelity'],
-    [6, 'Content'],
-    [7, 'Rainbow'],
-    [8, 'Fruit Salad'],
-] as const;
+import { THEME_VARIANTS } from '../model/theme-variants';
 ---
 
 <mdc-basic-dialog id="hct-picker-dialog">
@@ -17,7 +7,7 @@ const VariantMapping = [
 
     <form slot="content" id="hct-picker-dialog-form" class="content">
         <mdc-select variant="outlined" name="variant" label="Variant">
-            {VariantMapping.map(([value, label]) => (
+            {THEME_VARIANTS.map(([value, label]) => (
                 <mdc-select-option value={String(value)}>{label}</mdc-select-option>
             ))}
         </mdc-select>
@@ -273,7 +263,7 @@ const VariantMapping = [
 </script>
 
 <style>
-    @reference "../../styles/global.css";
+    @reference "../../../styles/global.css";
 
     .content {
         display: flex;

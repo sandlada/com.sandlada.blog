@@ -1,24 +1,26 @@
 ---
-import PageHeader from "../components/page-header/PageHeader.astro";
-import RootHTMLLayout from "../layouts/RootHTMLLayout.astro";
-import { Article } from "../modules/article/Article";
-import ArticleCard from "../modules/article/ArticleCard.astro";
-import TheLatestArticleShow from "../modules/article/TheLatestArticleShow.astro";
-import NavigationBar from "../components/navigation/NavigationBar.astro";
-import NavigationRail from "../components/navigation/NavigationRail.astro";
-import PageMeta from "@sandlada/astro-page-meta";
-import BlogIcon from "../../public/blog-icon.svg"
-import WebsiteCover from "../../public/website-cover.png"
-import NavigationablePageLayout from "../layouts/NavigationablePageLayout.astro";
-import PageFooter from "../components/page-footer/PageFooter.astro";
+import PageHeader from '../features/site-chrome/components/PageHeader.astro';
+import RootHTMLLayout from '../layouts/RootHTMLLayout.astro';
+import ArticleCard from '../features/article/components/ArticleCard.astro';
+import TheLatestArticleShow from '../features/article/components/TheLatestArticleShow.astro';
+import NavigationBar from '../features/navigation/components/NavigationBar.astro';
+import NavigationRail from '../features/navigation/components/NavigationRail.astro';
+import PageMeta from '@sandlada/astro-page-meta';
+import BlogIcon from '../../public/blog-icon.svg';
+import WebsiteCover from '../../public/website-cover.png';
+import NavigationablePageLayout from '../layouts/NavigationablePageLayout.astro';
+import PageFooter from '../features/site-chrome/components/PageFooter.astro';
+import { getAllArticles } from '../features/article/data/get-all-articles';
+import { filterVisibleArticles } from '../features/article/model/filter-visible-articles';
+import { filterFeaturedArticles } from '../features/article/model/filter-featured-articles';
+import { getLatestArticles } from '../features/article/model/get-latest-articles';
 
-const allArticles = (await Article.GetAllArticles()).filter(article => article.data.status.isVisible)
-const sortedArticles = Article.SortByPublishTime(allArticles)
+const visibleArticles = filterVisibleArticles(await getAllArticles());
 
 const articleOrganized = {
-    theLatestArticle: sortedArticles.slice(0, 4),
-    featuredArticles: allArticles.filter(e => e.data.status.isFeatured),
-}
+    theLatestArticle: getLatestArticles(visibleArticles, 4),
+    featuredArticles: filterFeaturedArticles(visibleArticles),
+};
 
 const canonicalUrl = new URL(Astro.url.pathname, Astro.site)
 const jsonLd = {

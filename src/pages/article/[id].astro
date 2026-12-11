@@ -1,22 +1,27 @@
 ---
-import { type CollectionEntry, getCollection } from 'astro:content';
 import { render } from 'astro:content';
-import { Article } from '../../modules/article/Article';
 import ArticleLayout from '../../layouts/ArticleLayout.astro';
+import { getAllArticles } from '../../features/article/data/get-all-articles';
+import { findRelatedArticles } from '../../features/article/model/find-related-articles';
+import { resolveReferences } from '../../features/article/model/resolve-references';
+import type { ArticleEntry } from '../../features/article/model/types';
 
-interface Props extends CollectionEntry<'articles'> {}
+type Props = ArticleEntry;
 
 export async function getStaticPaths() {
-    const posts = await getCollection('articles');
+    const posts = await getAllArticles();
     return posts.map((post) => ({
         params: { id: post.data.id },
         props: post,
     }));
 }
 
-const { data: { id, references } } = Astro.props;
-const relatedArticles = await Article.GetRelatedArticles(id);
-const resolvedReferences = await Article.GetReferencedReferences(references);
+const {
+    data: { id, references },
+} = Astro.props;
+const allArticles = await getAllArticles();
+const relatedArticles = findRelatedArticles(allArticles, id);
+const resolvedReferences = resolveReferences(allArticles, references);
 const { Content, headings } = await render(Astro.props);
 ---
 
