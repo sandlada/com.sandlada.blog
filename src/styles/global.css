@@ -22,6 +22,11 @@
         display: none;
     }
 
+    mdc-basic-dialog:not(:defined),
+    mdc-menu:not(:defined) {
+        display: none;
+    }
+
 }
 
 @theme {

@@ -240,6 +240,7 @@ references:
    - **構建驗證豁免**：編寫/修改 MDX 文章時，**無需執行** `npm run build`、`npm run preview`、`npx astro check` 等構建/類型檢查命令；僅在用戶顯式要求或涉及架構、配置、樣式等非內容變更時才需執行。
 2. **樣式與主題**：
    - 遵循 Material Design 3 與 Tailwind CSS 規範，善用 Design Tokens（如 `bg-surface`, `text-on-surface`, `headline-large`）。
+   - **層級約束 (`z-index`)**：整個專案的 `z-index` 僅允許從 `-1`、`0`、`1` 中取值，嚴禁使用其他任意數值；局部疊層應透過 `isolation: isolate` 建立獨立堆疊上下文。
 3. **編碼風格**：
    - 縮進使用 4 個空格 (4 Spaces)。
    - 單引號優先，保持 Unix (LF) 結尾換行。
