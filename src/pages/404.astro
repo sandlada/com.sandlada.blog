@@ -1,0 +1,105 @@
+---
+import PageMeta from '@sandlada/astro-page-meta';
+import BlogIcon from '../../public/blog-icon.svg';
+import WebsiteCover from '../../public/website-cover.png';
+import NavigationBar from '../features/navigation/components/NavigationBar.astro';
+import NavigationRail from '../features/navigation/components/NavigationRail.astro';
+import PageFooter from '../features/site-chrome/components/PageFooter.astro';
+import PageHeader from '../features/site-chrome/components/PageHeader.astro';
+import NavigationablePageLayout from '../layouts/NavigationablePageLayout.astro';
+import RootHTMLLayout from '../layouts/RootHTMLLayout.astro';
+
+const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
+---
+
+<RootHTMLLayout lang="zh-Hant">
+    <PageMeta
+        slot="head"
+        title="404 - Page Not Found | Kai Orion's Blog"
+        description="The requested page could not be found."
+        keywords="404, not found, sandlada, kai-orion, blog"
+        applicationName="Kai Orion's Blog"
+        ogSiteName="Kai Orion's Blog"
+        ogLocale="zh_TW"
+        robots="noindex, nofollow"
+        ogType="website"
+        author="Kai Orion"
+        url={canonicalUrl.href}
+        twitterCard="summary"
+        icon={BlogIcon}
+        image={WebsiteCover}
+        imageAlt="A website icon with the word Blog written in the center."
+    />
+
+    <NavigationablePageLayout slot="body">
+        <NavigationBar slot="navigation-bar" />
+        <NavigationRail slot="navigation-rail" />
+
+        <div slot="content">
+            <PageHeader />
+
+            <section class="not-found-card bg-surface-container-low rounded-3xl" aria-labelledby="not-found-heading">
+                <p class="display-large text-primary">404</p>
+                <h1 id="not-found-heading" class="headline-medium text-on-surface">Page Not Found</h1>
+                <p class="body-large text-on-surface-variant">
+                    The page you are looking for does not exist or has been moved.
+                </p>
+
+                <div class="not-found-actions">
+                    <a href="/" class="action-link label-large bg-primary text-on-primary rounded-full">
+                        Back to Home
+                        <md-focus-ring></md-focus-ring>
+                    </a>
+                    <a href="/articles/" class="action-link label-large bg-secondary-container text-on-secondary-container rounded-full">
+                        Browse Articles
+                        <md-focus-ring></md-focus-ring>
+                    </a>
+                </div>
+            </section>
+
+            <PageFooter />
+        </div>
+    </NavigationablePageLayout>
+</RootHTMLLayout>
+
+<style>
+    @reference "tailwindcss";
+    @reference "../styles/global.css";
+
+    .not-found-card {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 16px;
+        margin-block: 48px;
+        padding: 32px;
+    }
+
+    .not-found-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px;
+        margin-block-start: 8px;
+    }
+
+    .action-link {
+        position: relative;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding-inline: 24px;
+        padding-block: 10px;
+        text-decoration: none;
+        outline: none;
+        transition-property: opacity, border-radius;
+        transition-duration: 150ms;
+
+        &:hover {
+            opacity: 0.92;
+        }
+
+        &:active {
+            border-radius: 12px;
+        }
+    }
+</style>
