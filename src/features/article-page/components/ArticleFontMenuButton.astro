@@ -1,0 +1,108 @@
+---
+import FontS from '@material-design-icons/svg/round/text_fields.svg?raw';
+import CheckS from '@material-design-icons/svg/round/check.svg?raw';
+---
+
+<mdc-menu id="article-font-menu" placement="bottom-end" label="Article font family" variant="vibrant">
+    <mdc-icon-button slot="trigger" id="article-font-menu-trigger" aria-label="Switch article font" aria-haspopup="menu" aria-expanded="false">
+        <mdc-icon set:html={FontS} />
+    </mdc-icon-button>
+
+    <mdc-menu-item radio value="sans" data-font="sans">
+        <mdc-icon slot="leading" class="font-check" set:html={CheckS} />
+        Sans
+    </mdc-menu-item>
+
+    <mdc-menu-item radio value="serif" data-font="serif">
+        <mdc-icon slot="leading" class="font-check" hidden set:html={CheckS} />
+        Serif
+    </mdc-menu-item>
+</mdc-menu>
+
+<script>
+    import type { MDCMenu, MDCMenuItem } from '@sandlada/mdc/components/menu';
+
+    type FontStyle = 'sans' | 'serif';
+    const FONT_STORAGE_KEY = 'article-font-style';
+
+    const readStoredFont = (): FontStyle => {
+        try {
+            return localStorage.getItem(FONT_STORAGE_KEY) === 'serif' ? 'serif' : 'sans';
+        } catch {
+            return 'sans';
+        }
+    };
+
+    const writeStoredFont = (font: FontStyle) => {
+        try {
+            localStorage.setItem(FONT_STORAGE_KEY, font);
+        } catch {
+            // Ignore storage errors when localStorage is restricted.
+        }
+    };
+
+    const updateRootAttribute = (font: FontStyle) => {
+        document.documentElement.dispatchEvent(
+            new CustomEvent('font:attribute-change', {
+                detail: { font },
+                bubbles: true,
+            }),
+        );
+    };
+
+    const initArticleFontMenu = async () => {
+        await Promise.all([customElements.whenDefined('mdc-menu'), customElements.whenDefined('mdc-menu-item'), customElements.whenDefined('mdc-icon-button')]);
+
+        const menu = document.querySelector<MDCMenu>('#article-font-menu');
+        const trigger = document.querySelector<HTMLElement>('#article-font-menu-trigger');
+        if (!menu || !trigger) return;
+
+        const items = Array.from(menu.querySelectorAll<MDCMenuItem>('mdc-menu-item[data-font]'));
+
+        const syncMenuSelection = (font: FontStyle) => {
+            items.forEach((item) => {
+                const isSelected = item.dataset.font === font;
+                item.selected = isSelected;
+                const checkIcon = item.querySelector('.font-check');
+                if (checkIcon) {
+                    if (isSelected) {
+                        checkIcon.removeAttribute('hidden');
+                    } else {
+                        checkIcon.setAttribute('hidden', '');
+                    }
+                }
+            });
+        };
+
+        const initialFont = readStoredFont();
+        syncMenuSelection(initialFont);
+        updateRootAttribute(initialFont);
+
+        if (menu.dataset.bound !== 'true') {
+            menu.dataset.bound = 'true';
+
+            menu.addEventListener('opened', () => {
+                trigger.setAttribute('aria-expanded', 'true');
+            });
+
+            menu.addEventListener('closed', () => {
+                trigger.setAttribute('aria-expanded', 'false');
+            });
+
+            menu.addEventListener('select', (event) => {
+                const detail = (event as CustomEvent<{ item?: MDCMenuItem }>).detail;
+                const selectedFont: FontStyle = detail?.item?.dataset.font === 'serif' ? 'serif' : 'sans';
+                writeStoredFont(selectedFont);
+                syncMenuSelection(selectedFont);
+                updateRootAttribute(selectedFont);
+                void menu.hide();
+            });
+        }
+    };
+
+    document.addEventListener('astro:page-load', () => {
+        void initArticleFontMenu();
+    });
+
+    void initArticleFontMenu();
+</script>

@@ -5,9 +5,9 @@ import ArticlePage from '../features/article-page/components/ArticlePage.astro';
 import PageMeta from '@sandlada/astro-page-meta';
 import ArticleImage from '../features/article-page/components/ArticleImage.astro';
 import ArticleShareButton from '../features/article-page/components/ArticleShareButton.astro';
-import ArticleHeading from '../features/article-page/components/ArticleHeading.astro';
+import ArticleTocMenuButton from '../features/article-page/components/ArticleTocMenuButton.astro';
 import HeadingNavigator from '../features/article-page/components/HeadingNavigator.astro';
-import ArticleFontRadioGroup from '../features/article-page/components/ArticleFontRadioGroup.astro';
+import ArticleFontMenuButton from '../features/article-page/components/ArticleFontMenuButton.astro';
 import ArticleOutline from '../features/article-page/components/ArticleOutline.astro';
 import RelatedArticles from '../features/article-page/components/RelatedArticles.astro';
 import ReferencesSection from '../features/article-page/components/ReferencesSection.astro';
@@ -29,13 +29,7 @@ interface Props {
     resolvedReferences: ResolvedReference[];
 }
 
-const {
-    entry,
-    Content,
-    headings,
-    relatedArticles,
-    resolvedReferences,
-} = Astro.props;
+const { entry, Content, headings, relatedArticles, resolvedReferences } = Astro.props;
 
 const {
     data: {
@@ -54,7 +48,6 @@ const jsonLd = buildArticleJsonLd(entry, WebsiteCover.src);
 
 <RootHTMLLayout autoGenerateTheme={false} lang={mapArticleLanguage(language)}>
     <script slot="before-head" type="application/ld+json" set:html={JSON.stringify(jsonLd)} />
-
     <PageMeta
         slot="head"
         title={`${title} - Kai Orion's Blog`}
@@ -78,17 +71,13 @@ const jsonLd = buildArticleJsonLd(entry, WebsiteCover.src);
     />
 
     <ArticlePage slot="body">
-        <PageHeader />
+        <PageHeader>
+            <ArticleTocMenuButton slot="actions" headings={headings} />
+            <ArticleFontMenuButton slot="actions" />
+            <ArticleShareButton slot="actions" />
+        </PageHeader>
 
         {cover.image && <ArticleImage src={cover.image} alt={cover.alt} width={1280} height={640} />}
-        {hasOverview && <ArticleOverview overview={overview} />}
-
-        <div class="actions">
-            <ArticleFontRadioGroup />
-            <ArticleShareButton />
-        </div>
-
-        <ArticleHeading headings={headings} />
 
         <!-- Mobile Only -->
         <HeadingNavigator headings={headings} />
@@ -96,10 +85,15 @@ const jsonLd = buildArticleJsonLd(entry, WebsiteCover.src);
         <div class="article">
             <article class="article-content" id="article-wrapper">
                 <div id="article-authors" class="article-authors">
-                    <mdc-avatar-group stack-order="end-on-top" max="4" hover-expand>
-                        {authors.map((creator) => <mdc-avatar name={creator} title={creator} auto-color />)}
-                    </mdc-avatar-group>
-                    <span class="article-authors-names label-large">{authors.join(', ')}</span>
+                    <div class="article-authors-info">
+                        <mdc-avatar-group stack-order="end-on-top" max="4" hover-expand>
+                            {authors.map((creator) => (
+                                <mdc-avatar name={creator} title={creator} auto-color />
+                            ))}
+                        </mdc-avatar-group>
+                        <span class="article-authors-names label-large">{authors.join(', ')}</span>
+                    </div>
+                    {hasOverview && <ArticleOverview overview={overview} />}
                 </div>
                 <Content />
             </article>
@@ -220,18 +214,6 @@ const jsonLd = buildArticleJsonLd(entry, WebsiteCover.src);
     });
 </script>
 
-<style>
-    .actions {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 8px;
-        justify-content: space-between;
-        align-items: start;
-        box-sizing: border-box;
-        margin-block: 48px;
-    }
-</style>
-
 <style is:global>
     @reference "../styles/global.css";
 
@@ -240,15 +222,22 @@ const jsonLd = buildArticleJsonLd(entry, WebsiteCover.src);
 
         @media (min-width: 840px) {
             display: grid;
-            grid-template-columns: 1fr minmax(96px, 240px);
+            grid-template-columns: minmax(0, 1fr) minmax(180px, 240px);
+            column-gap: 24px;
         }
     }
     .article-outline {
+        @apply label-medium;
         position: sticky;
         top: 0;
-        @apply label-medium;
+        box-sizing: border-box;
         display: none;
-        height: fit-content;
+        min-width: 0;
+        padding-block: 4px;
+        padding-inline-start: 4px;
+        max-height: 100dvh;
+        overflow-y: auto;
+        overflow-x: visible;
 
         @media (min-width: 840px) {
             display: block;
@@ -258,6 +247,7 @@ const jsonLd = buildArticleJsonLd(entry, WebsiteCover.src);
     .article-content {
         display: flow-root;
         box-sizing: border-box;
+        min-width: 0;
         margin-bottom: 32px;
 
         & > h1:first-of-type + p,
@@ -269,9 +259,18 @@ const jsonLd = buildArticleJsonLd(entry, WebsiteCover.src);
         .article-authors {
             display: flex;
             flex-wrap: wrap;
+            justify-content: space-between;
+            align-items: center;
+            column-gap: 12px;
+            row-gap: 0;
+            margin-block: 16px 24px;
+        }
+
+        .article-authors-info {
+            display: flex;
+            flex-wrap: wrap;
             align-items: center;
             gap: 12px;
-            margin-block: 16px 24px;
         }
 
         .article-authors-names {
@@ -332,6 +331,7 @@ const jsonLd = buildArticleJsonLd(entry, WebsiteCover.src);
         }
 
         img {
+            max-width: 100%;
             width: 100%;
             height: 100%;
             aspect-ratio: auto;
@@ -352,12 +352,13 @@ const jsonLd = buildArticleJsonLd(entry, WebsiteCover.src);
             border-radius: 24px;
             border: 2px solid var(--md-sys-color-secondary);
             box-sizing: border-box;
+            max-width: 100%;
             overflow: auto;
 
             width: 100%;
             @media (min-width: 840px) {
                 width: fit-content;
-                min-width: 600px;
+                min-width: min(600px, 100%);
                 margin-left: auto;
                 margin-right: auto;
             }
@@ -413,11 +414,17 @@ const jsonLd = buildArticleJsonLd(entry, WebsiteCover.src);
         }
 
         pre.astro-code {
+            max-width: 100%;
             border-radius: 24px;
             border: 1px solid var(--md-sys-color-outline-variant);
             box-sizing: border-box;
             padding-inline: 24px;
             padding-block: 24px;
+        }
+        .katex-display {
+            max-width: 100%;
+            overflow-x: auto;
+            overflow-y: hidden;
         }
         pre.astro-code,
         code {

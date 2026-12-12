@@ -17,6 +17,7 @@ import HctPickerIconButton from '../../theme/components/HctPickerIconButton.astr
     </a>
 
     <div class="actions">
+        <slot name="actions" />
         <HctPickerIconButton></HctPickerIconButton>
         <SwitchThemeIconButton></SwitchThemeIconButton>
     </div>
@@ -59,6 +60,13 @@ import HctPickerIconButton from '../../theme/components/HctPickerIconButton.astr
                 margin-inline-start: 12px;
             }
 
+        }
+
+        & .actions {
+            display: flex;
+            align-items: center;
+            gap: 4px;
+            flex-shrink: 0;
         }
     }
 

@@ -1,0 +1,94 @@
+---
+import type { MarkdownHeading } from 'astro';
+import TocS from '@material-design-icons/svg/round/toc.svg?raw';
+
+interface Props {
+    headings: Array<MarkdownHeading>;
+}
+
+const { headings } = Astro.props;
+---
+
+{
+    headings.length > 0 && (
+        <mdc-menu id="article-toc-menu" class="article-toc-menu" placement="bottom-end" label="Table of contents">
+            <mdc-icon-button
+                slot="trigger"
+                id="article-toc-menu-trigger"
+                aria-label="Open table of contents"
+                aria-haspopup="menu"
+                aria-expanded="false"
+            >
+                <mdc-icon set:html={TocS} />
+            </mdc-icon-button>
+
+            {headings.map((heading) => (
+                <mdc-menu-item href={`#${heading.slug}`} class={`toc-item depth-${heading.depth}`}>
+                    {heading.text}
+                </mdc-menu-item>
+            ))}
+        </mdc-menu>
+    )
+}
+
+<script>
+    import type { MDCMenu } from '@sandlada/mdc/components/menu';
+
+    const initArticleTocMenu = async () => {
+        await Promise.all([
+            customElements.whenDefined('mdc-menu'),
+            customElements.whenDefined('mdc-menu-item'),
+            customElements.whenDefined('mdc-icon-button'),
+        ]);
+
+        const menu = document.querySelector<MDCMenu>('#article-toc-menu');
+        const trigger = document.querySelector<HTMLElement>('#article-toc-menu-trigger');
+        if (!menu || !trigger || menu.dataset.bound === 'true') return;
+
+        menu.dataset.bound = 'true';
+
+        menu.addEventListener('opened', () => {
+            trigger.setAttribute('aria-expanded', 'true');
+        });
+
+        menu.addEventListener('closed', () => {
+            trigger.setAttribute('aria-expanded', 'false');
+        });
+
+        menu.addEventListener('select', () => {
+            void menu.hide();
+        });
+    };
+
+    document.addEventListener('astro:page-load', () => {
+        void initArticleTocMenu();
+    });
+
+    void initArticleTocMenu();
+</script>
+
+<style>
+    .article-toc-menu {
+        @media (min-width: 840px) {
+            display: none;
+        }
+    }
+
+    .toc-item {
+        &.depth-2 {
+            padding-inline-start: 12px;
+        }
+        &.depth-3 {
+            padding-inline-start: 24px;
+        }
+        &.depth-4 {
+            padding-inline-start: 36px;
+        }
+        &.depth-5 {
+            padding-inline-start: 48px;
+        }
+        &.depth-6 {
+            padding-inline-start: 60px;
+        }
+    }
+</style>

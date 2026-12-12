@@ -3,11 +3,10 @@ import ShareS from '@material-design-icons/svg/round/share.svg?raw'
 import CheckS from '@material-design-icons/svg/round/check.svg?raw'
 ---
 
-<mdc-button variant="text" trailing-icon id="share-article-link-button" size="medium" aria-label="Click this button to copy the link of the current page.">
-    <span>Copy Link</span>
-    <mdc-icon slot="icon" class="share active" set:html={ShareS}></mdc-icon>
-    <mdc-icon slot="icon" class="check" set:html={CheckS}></mdc-icon>
-</mdc-button>
+<mdc-icon-button id="share-article-link-button" aria-label="Click this button to copy the link of the current page.">
+    <mdc-icon class="share" set:html={ShareS} />
+    <mdc-icon hidden class="check" set:html={CheckS} />
+</mdc-icon-button>
 
 <script is:inline>
     const initArticleShareButton = () => {
@@ -15,12 +14,12 @@ import CheckS from '@material-design-icons/svg/round/check.svg?raw'
         const shareIcon = button?.querySelector(`.share`)
         const checkIcon = button?.querySelector(`.check`)
 
-        if(!button || !shareIcon || !checkIcon || button.dataset.bound === 'true') {
+        if (!button || !shareIcon || !checkIcon || button.dataset.bound === 'true') {
             return
         }
         button.dataset.bound = 'true'
 
-        if(!navigator.clipboard) {
+        if (!navigator.clipboard) {
             console.warn(`Your browser doesn't support Clipboard API.`)
             button.remove()
             return
@@ -29,20 +28,22 @@ import CheckS from '@material-design-icons/svg/round/check.svg?raw'
         let pass = true
 
         button.addEventListener('click', async () => {
-            if(!pass) {
+            if (!pass) {
                 return
             }
             pass = false
             try {
                 const urlToCopy = window.location.href
                 await navigator.clipboard.writeText(urlToCopy)
-                shareIcon.classList.remove('active')
-                checkIcon.classList.add('active')
-                await new Promise(resolve => setTimeout(() => {
-                    shareIcon.classList.add('active')
-                    checkIcon.classList.remove('active')
-                    resolve()
-                }, 2000))
+                shareIcon.setAttribute('hidden', '')
+                checkIcon.removeAttribute('hidden')
+                await new Promise((resolve) =>
+                    setTimeout(() => {
+                        shareIcon.removeAttribute('hidden')
+                        checkIcon.setAttribute('hidden', '')
+                        resolve()
+                    }, 2000),
+                )
             } catch (error) {
                 console.error('Failed to copy article link:', error)
             } finally {
@@ -61,14 +62,3 @@ import CheckS from '@material-design-icons/svg/round/check.svg?raw'
 
     initArticleShareButton()
 </script>
-
-<style>
-    #share-article-link-button {
-        & mdc-icon.active {
-            display: block;
-        }
-        & mdc-icon:not(.active) {
-            display: none;
-        }
-    }
-</style>
