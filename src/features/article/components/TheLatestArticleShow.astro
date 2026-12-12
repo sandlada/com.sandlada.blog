@@ -21,7 +21,7 @@ const theOthers = theLatestArticle.slice(1)
                 }
                 <h3 class="title title-small md:title-medium lg:title-large line-clamp-2">{ theFirst.data.meta.title }</h3>
                 <p class="description body-small md:body-medium lg:body-large line-clamp-2">{ theFirst.data.meta.description }</p>
-                <p class="author label-small md:label-medium lg:label-large">{ theFirst.data.meta.author }</p>
+                <p class="author label-small md:label-medium lg:label-large">{ theFirst.data.meta.authors.join(', ') }</p>
                 <mdc-focus-ring></mdc-focus-ring>
             </a>
         )
@@ -35,7 +35,7 @@ const theOthers = theLatestArticle.slice(1)
                 }
                 <h3 class="title title-small md:title-medium line-clamp-2">{ article.data.meta.title }</h3>
                 <p class="description body-small md:body-medium line-clamp-2">{ article.data.meta.description }</p>
-                <p class="author label-small md:label-medium">{ article.data.meta.author }</p>
+                <p class="author label-small md:label-medium">{ article.data.meta.authors.join(', ') }</p>
                 <mdc-focus-ring></mdc-focus-ring>
             </a>
         ))

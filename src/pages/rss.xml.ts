@@ -22,7 +22,7 @@ export async function GET(context: APIContext) {
             pubDate: article.data.meta.publishedAt,
             link: `/article/${article.data.id}/`,
             categories: [...article.data.category],
-            author: article.data.meta.author,
+            author: article.data.meta.authors.join(', '),
         })),
     })
 }

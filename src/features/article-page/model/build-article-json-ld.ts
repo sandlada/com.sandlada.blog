@@ -7,7 +7,7 @@ export function buildArticleJsonLd(entry: ArticleEntry, fallbackImageSrc: string
     const {
         cover,
         hasCover,
-        meta: { author, authors, description, keywords, publishedAt, title, updatedAt },
+        meta: { authors, description, keywords, publishedAt, title, updatedAt },
     } = entry.data
 
     if (hasCover && !cover.image) {
@@ -25,7 +25,7 @@ export function buildArticleJsonLd(entry: ArticleEntry, fallbackImageSrc: string
                 ? authors.map((name) => ({ '@type': 'Person', name }))
                 : {
                       '@type': 'Person',
-                      name: authors[0] ?? author,
+                      name: authors[0],
                   },
         publisher: {
             '@type': 'Organization',

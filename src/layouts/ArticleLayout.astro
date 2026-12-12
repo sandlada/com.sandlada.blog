@@ -35,7 +35,7 @@ const {
     data: {
         cover,
         hasOverview,
-        meta: { author, authors, description, keywords, language, title, updatedAt, publishedAt },
+        meta: { authors, description, keywords, language, title, updatedAt, publishedAt },
         overview,
         hasCover,
         status: { isVisible },
@@ -60,7 +60,7 @@ const jsonLd = buildArticleJsonLd(entry, WebsiteCover.src);
         ogLocale={mapOgLocale(language)}
         ogType="article"
         ogArticleTag={keywords}
-        ogArticleAuthor={authors[0] ?? author}
+        ogArticleAuthor={authors}
         ogArticlePublishedTime={publishedAt.toISOString()}
         ogArticleModifiedTime={updatedAt.toISOString()}
         robots={isVisible ? 'index, follow' : 'noindex, follow'}

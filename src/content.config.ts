@@ -66,8 +66,7 @@ const ArticleSchema = ({ image }: SchemaContext) => z.object({
     meta: z.object({
         title: z.string(),
         description: z.string(),
-        author: z.string().default('kai-orion'),
-        authors: z.array(z.string()).default(['Kai Orion']),
+        authors: z.array(z.string()).min(1).default(['Kai Orion']),
         keywords: z.array(z.string()).default([]),
         createdAt: z.coerce.date(),
         publishedAt: z.coerce.date(),

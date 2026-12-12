@@ -1,7 +1,7 @@
 import type { ArticleEntry } from './types'
 
 /**
- * Filters articles by matching a case-insensitive query substring against title, description, keywords, author, body, or publish date.
+ * Filters articles by matching a case-insensitive query substring against title, description, keywords, authors, body, or publish date.
  */
 export function searchArticles(articles: readonly ArticleEntry[], query: string): ArticleEntry[] {
     if (!query) {
@@ -20,7 +20,7 @@ export function searchArticles(articles: readonly ArticleEntry[], query: string)
             meta.title.toLowerCase().includes(normalizedQuery) ||
             meta.description.toLowerCase().includes(normalizedQuery) ||
             meta.keywords.join('').toLowerCase().includes(normalizedQuery) ||
-            meta.author.toLowerCase().includes(normalizedQuery) ||
+            meta.authors.some((author) => author.toLowerCase().includes(normalizedQuery)) ||
             bodyText.toLowerCase().includes(normalizedQuery) ||
             publishedAtText.toLowerCase().includes(normalizedQuery)
         )

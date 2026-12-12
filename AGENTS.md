@@ -76,7 +76,7 @@ npm run bundle:mcu       # 打包 material-color-utilities
 | `hasOverview` | `boolean`                              | 選填（預設 `false`） | 是否啟用文章概述模組                                                                                                                                                                                                                                                                                                                                                                         |
 | `overview`    | `string \| null`                       | 選填（預設 `null`）  | 文章概述內容。**若 `hasOverview: true`，此欄位必填且不可為空字串**                                                                                                                                                                                                                                                                                                                           |
 | `status`      | `object`                               | **必填**             | 發布狀態控制：<br>• `isDraft`: `boolean`（預設 `false`）<br>• `isVisible`: `boolean`（預設 `false`）<br>• `isFeatured`: `boolean`（預設 `false`）                                                                                                                                                                                                                                            |
-| `meta`        | `object`                               | **必填**             | SEO 與中繼資料：<br>• `title`: `string`（標題）<br>• `description`: `string`（簡述）<br>• `author`: `string`（預設 `'kai-orion'`）<br>• `keywords`: `string[]`（關鍵字陣列）<br>• `createdAt`: `Date`（如 `2026-08-24`）<br>• `publishedAt`: `Date`（發布日期）<br>• `updatedAt`: `Date`（最後更新日期）<br>• `language`: `string`（語言代碼，如 `'zh-TW'`, `'zh-CN'`, `'en'`，預設 `'en'`） |
+| `meta`        | `object`                               | **必填**             | SEO 與中繼資料：<br>• `title`: `string`（標題）<br>• `description`: `string`（簡述）<br>• `authors`: `string[]`（作者陣列，預設 `['Kai Orion']`）<br>• `keywords`: `string[]`（關鍵字陣列）<br>• `createdAt`: `Date`（如 `2026-08-24`）<br>• `publishedAt`: `Date`（發布日期）<br>• `updatedAt`: `Date`（最後更新日期）<br>• `language`: `string`（語言代碼，如 `'zh-TW'`, `'zh-CN'`, `'en'`，預設 `'en'`） |
 | `hasCover`    | `boolean`                              | 選填（預設 `false`） | 是否具備封面圖                                                                                                                                                                                                                                                                                                                                                                               |
 | `cover`       | `object`                               | **必填**             | 封面圖配置：<br>• `image`: `image() \| null`（相對路徑或 `null`）<br>• `alt`: `string \| null`（替代文字）<br>**若 `hasCover: true`，`cover.image` 必須提供有效圖片路徑**                                                                                                                                                                                                                    |
 
@@ -98,7 +98,7 @@ order: 1
 meta:
     title: "文章標題示範"
     description: "這是一篇關於示範文章結構的描述。"
-    author: "kai-orion"
+    authors: ["Kai Orion"]
     keywords: ["Astro", "MDX", "Material Design"]
     createdAt: 2026-08-24
     publishedAt: 2026-08-24

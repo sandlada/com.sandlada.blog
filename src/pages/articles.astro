@@ -17,7 +17,7 @@ const articles = filterVisibleArticles(await getAllArticles()).map((article) => 
     title: article.data.meta.title,
     description: article.data.meta.description,
     keywords: article.data.meta.keywords,
-    author: article.data.meta.author,
+    authors: article.data.meta.authors,
     publishedAt:
         article.data.meta.publishedAt instanceof Date
             ? article.data.meta.publishedAt.toISOString()
@@ -65,7 +65,7 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
          *     title: string
          *     description: string
          *     keywords: Array<string>
-         *     author: string
+         *     authors: Array<string>
          *     publishedAt: string
          * }} SearchArticleItem
          */
@@ -91,7 +91,7 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
                 desc.textContent = article.description;
                 desc.classList.add('description');
                 const author = document.createElement('p');
-                author.textContent = article.author;
+                author.textContent = article.authors.join(', ');
                 author.classList.add('author');
                 const tags = article.keywords
                     .map((key) => ({
@@ -168,7 +168,7 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
                             article.title.toLowerCase().includes(value) ||
                             article.description.toLowerCase().includes(value) ||
                             article.keywords.join('').toLowerCase().includes(value) ||
-                            article.author.toLowerCase().includes(value) ||
+                            article.authors.some((author) => author.toLowerCase().includes(value)) ||
                             article.publishedAt.toLowerCase().includes(value),
                         );
                     }

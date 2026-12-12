@@ -34,7 +34,6 @@ describe('buildArticleJsonLd', () => {
                 meta: {
                     title: 'Test Title',
                     description: 'Test Description',
-                    author: 'kai-orion',
                     authors: ['Kai Orion'],
                     keywords: ['Astro', 'Vitest'],
                     publishedAt: new Date('2026-05-01T00:00:00.000Z'),
@@ -51,6 +50,31 @@ describe('buildArticleJsonLd', () => {
         expect(jsonLd.keywords).toBe('Astro, Vitest')
     })
 
+    it('builds Article JSON-LD with multiple authors', () => {
+        const entry = {
+            data: {
+                id: 'multi',
+                hasCover: false,
+                cover: { image: null, alt: null },
+                meta: {
+                    title: 'Multi Author Title',
+                    description: 'Test Description',
+                    authors: ['Kai Orion', 'Alice'],
+                    keywords: ['Astro'],
+                    publishedAt: new Date('2026-05-01T00:00:00.000Z'),
+                    updatedAt: new Date('2026-05-02T00:00:00.000Z'),
+                },
+            },
+        } as unknown as ArticleEntry
+
+        const jsonLd = buildArticleJsonLd(entry, '/fallback.png')
+
+        expect(jsonLd.author).toEqual([
+            { '@type': 'Person', name: 'Kai Orion' },
+            { '@type': 'Person', name: 'Alice' },
+        ])
+    })
+
     it('fails fast if hasCover is true without cover.image', () => {
         const entry = {
             data: {
@@ -60,7 +84,6 @@ describe('buildArticleJsonLd', () => {
                 meta: {
                     title: 'Broken',
                     description: 'Missing cover',
-                    author: 'kai-orion',
                     authors: ['Kai Orion'],
                     keywords: [],
                     publishedAt: new Date('2026-05-01T00:00:00.000Z'),

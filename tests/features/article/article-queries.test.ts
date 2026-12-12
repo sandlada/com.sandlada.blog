@@ -12,7 +12,7 @@ function makeArticle(overrides: {
     id: string
     title?: string
     description?: string
-    author?: string
+    authors?: string[]
     keywords?: string[]
     publishedAt?: string
     isVisible?: boolean
@@ -41,8 +41,7 @@ function makeArticle(overrides: {
             meta: {
                 title: overrides.title ?? `Title ${overrides.id}`,
                 description: overrides.description ?? `Desc ${overrides.id}`,
-                author: overrides.author ?? 'kai-orion',
-                authors: ['Kai Orion'],
+                authors: overrides.authors ?? ['Kai Orion'],
                 keywords: overrides.keywords ?? ['Astro'],
                 createdAt: published,
                 publishedAt: published,
@@ -157,14 +156,14 @@ describe('searchArticles', () => {
             id: 'a1',
             title: 'Functional Programming in TypeScript',
             description: 'Pure Pipelines',
-            author: 'Kai-Orion',
+            authors: ['Kai-Orion', 'Co-Author'],
             keywords: ['FP', 'TypeScript'],
             body: 'Immutable pipelines and pure functions.',
         })
         const a2 = makeArticle({
             id: 'a2',
             title: 'Material Design 3 Tokens',
-            author: 'other-author',
+            authors: ['other-author'],
             keywords: ['MD3'],
             body: 'Color palettes.',
         })
@@ -173,5 +172,6 @@ describe('searchArticles', () => {
         expect(searchArticles([a1, a2], 'PALETTES').map((a) => a.data.id)).toEqual(['a2'])
         expect(searchArticles([a1, a2], 'md3').map((a) => a.data.id)).toEqual(['a2'])
         expect(searchArticles([a1, a2], 'KAI-ORION').map((a) => a.data.id)).toEqual(['a1'])
+        expect(searchArticles([a1, a2], 'co-author').map((a) => a.data.id)).toEqual(['a1'])
     })
 })
