@@ -40,6 +40,146 @@ function getAllArticleFiles(dir) {
 }
 
 /**
+ * 去除 YAML 字串外層引號並處理跳脫字元
+ * @param {string} raw
+ * @returns {string}
+ */
+function unquoteYamlString(raw) {
+    const trimmed = raw.trim();
+    if (trimmed.startsWith('"') && trimmed.endsWith('"') && trimmed.length >= 2) {
+        return trimmed.slice(1, -1).replace(/\\"/g, '"').replace(/\\\\/g, '\\');
+    }
+    if (trimmed.startsWith("'") && trimmed.endsWith("'") && trimmed.length >= 2) {
+        return trimmed.slice(1, -1).replace(/''/g, "'");
+    }
+    return trimmed;
+}
+
+/**
+ * 移除引號外的 YAML 行內註解
+ * @param {string} line
+ * @returns {string}
+ */
+function stripYamlComment(line) {
+    let inSingle = false;
+    let inDouble = false;
+    for (let i = 0; i < line.length; i++) {
+        const ch = line[i];
+        if (ch === "'" && !inDouble) {
+            inSingle = !inSingle;
+        } else if (ch === '"' && !inSingle && line[i - 1] !== '\\') {
+            inDouble = !inDouble;
+        } else if (ch === '#' && !inSingle && !inDouble && (i === 0 || /\s/.test(line[i - 1]))) {
+            return line.slice(0, i);
+        }
+    }
+    return line;
+}
+
+/**
+ * 解析 YAML 行內陣列（例如 ["a", "b"]）
+ * @param {string} raw
+ * @returns {string[]}
+ */
+function parseInlineArray(raw) {
+    const inner = raw.slice(1, -1).trim();
+    if (!inner) {
+        return [];
+    }
+    const items = [];
+    let current = '';
+    let inSingle = false;
+    let inDouble = false;
+    for (let i = 0; i < inner.length; i++) {
+        const ch = inner[i];
+        if (ch === "'" && !inDouble) {
+            inSingle = !inSingle;
+            current += ch;
+        } else if (ch === '"' && !inSingle && inner[i - 1] !== '\\') {
+            inDouble = !inDouble;
+            current += ch;
+        } else if (ch === ',' && !inSingle && !inDouble) {
+            const val = unquoteYamlString(current);
+            if (val) {
+                items.push(val);
+            }
+            current = '';
+        } else {
+            current += ch;
+        }
+    }
+    const last = unquoteYamlString(current);
+    if (last) {
+        items.push(last);
+    }
+    return items;
+}
+
+/**
+ * 解析 YAML Frontmatter 為結構化物件（支援巢狀物件與多行陣列）
+ * @param {string} fm
+ * @returns {Record<string, unknown>}
+ */
+function parseYamlFrontmatter(fm) {
+    /** @type {Record<string, unknown>} */
+    const data = {};
+    let currentTopKey = null;
+
+    for (const rawLine of fm.split(/\r?\n/)) {
+        const cleaned = stripYamlComment(rawLine).replace(/\s+$/, '');
+        if (!cleaned.trim()) {
+            continue;
+        }
+
+        const indentMatch = cleaned.match(/^(\s*)/);
+        const indent = indentMatch ? indentMatch[1].length : 0;
+        const trimmed = cleaned.trim();
+
+        if (indent === 0) {
+            const keyMatch = trimmed.match(/^([A-Za-z0-9_-]+):\s*(.*)$/);
+            if (!keyMatch) {
+                currentTopKey = null;
+                continue;
+            }
+            const [, key, rawVal] = keyMatch;
+            currentTopKey = key;
+            const val = rawVal.trim();
+            if (!val) {
+                continue;
+            }
+            data[key] = val.startsWith('[') && val.endsWith(']')
+                ? parseInlineArray(val)
+                : unquoteYamlString(val);
+        } else if (currentTopKey) {
+            if (trimmed.startsWith('- ')) {
+                if (!Array.isArray(data[currentTopKey])) {
+                    data[currentTopKey] = [];
+                }
+                /** @type {string[]} */ (data[currentTopKey]).push(unquoteYamlString(trimmed.slice(2)));
+                continue;
+            }
+
+            const subMatch = trimmed.match(/^([A-Za-z0-9_-]+):\s*(.*)$/);
+            if (subMatch) {
+                const [, subKey, rawSubVal] = subMatch;
+                if (typeof data[currentTopKey] !== 'object' || data[currentTopKey] === null || Array.isArray(data[currentTopKey])) {
+                    data[currentTopKey] = {};
+                }
+                const subVal = rawSubVal.trim();
+                if (subVal) {
+                    /** @type {Record<string, unknown>} */ (data[currentTopKey])[subKey] =
+                        subVal.startsWith('[') && subVal.endsWith(']')
+                            ? parseInlineArray(subVal)
+                            : unquoteYamlString(subVal);
+                }
+            }
+        }
+    }
+
+    return data;
+}
+
+/**
  * 解析 Frontmatter 中的特定欄位（純原生無額外依賴）
  * @param {string} content
  * @returns {{ title: string, id: string, category: string }}
@@ -50,37 +190,23 @@ function parseFrontmatter(content) {
         return { title: '未命名文章', id: '', category: '' };
     }
 
-    const fm = frontmatterMatch[1];
+    const parsed = parseYamlFrontmatter(frontmatterMatch[1]);
+    const meta = typeof parsed.meta === 'object' && parsed.meta !== null && !Array.isArray(parsed.meta)
+        ? /** @type {Record<string, unknown>} */ (parsed.meta)
+        : null;
 
-    // 匹配 title (優先匹配 meta.title 或頂層 title)
-    const titleMatch = fm.match(/^\s*title:\s*(?:"([^"]*)"|'([^']*)'|(.*))$/m);
-    let title = '';
-    if (titleMatch) {
-        title = (titleMatch[1] ?? titleMatch[2] ?? titleMatch[3] ?? '').trim();
-    }
-
-    // 匹配 id
-    const idMatch = fm.match(/^\s*id:\s*(?:"([^"]*)"|'([^']*)'|(.*))$/m);
-    let id = '';
-    if (idMatch) {
-        id = (idMatch[1] ?? idMatch[2] ?? idMatch[3] ?? '').trim();
-    }
-
-    // 匹配 category
-    const categoryMatch = fm.match(/^\s*category:\s*\[(.*?)\]/m);
-    let category = '';
-    if (categoryMatch) {
-        category = categoryMatch[1]
-            .split(',')
-            .map((s) => s.replace(/['"\s]/g, ''))
-            .filter(Boolean)
-            .join(' / ');
-    }
+    const rawTitle = meta && typeof meta.title === 'string'
+        ? meta.title
+        : (typeof parsed.title === 'string' ? parsed.title : '');
+    const rawId = typeof parsed.id === 'string' ? parsed.id : '';
+    const rawCategory = Array.isArray(parsed.category)
+        ? parsed.category.map((s) => String(s).trim()).filter(Boolean).join(' / ')
+        : (typeof parsed.category === 'string' ? parsed.category : '');
 
     return {
-        title: title || '未命名文章',
-        id: id || '-',
-        category: category || '-',
+        title: rawTitle.trim() || '未命名文章',
+        id: rawId.trim() || '-',
+        category: rawCategory || '-',
     };
 }
 

@@ -24,6 +24,7 @@ export default defineConfig({
     },
     test: {
         environment: 'happy-dom',
+        pool: 'vmThreads',
         include: [
             'src/content/articles/**/*.spec.ts',
             'src/content/articles/**/*.test.ts',

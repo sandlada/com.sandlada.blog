@@ -1,6 +1,6 @@
 # 文章目錄 (Articles Catalog)
 
-> 本文件由腳本自動生成，共收錄 **28** 篇文章。
+> 本文件由腳本自動生成，共收錄 **29** 篇文章。
 
 | # | 標題 | 分類 | 文章 ID | 檔案路徑 |
 | :-: | :-- | :-- | :-- | :-- |
@@ -20,15 +20,16 @@
 | 14 | TypeScript 實踐 DDD 值對象：基於 Result 模式的 Gender 類型設計 | programming / ddd | `xY0bH2UkIr9ko03hQv9Ag` | [`src/content/articles/programming/ddd/design-gender.mdx`](./src/content/articles/programming/ddd/design-gender.mdx) |
 | 15 | 初探Domain-Driven Design - 領域驅動設計 | programming / ddd | `BRPf9zYeqAD0Jgg3p-abG` | [`src/content/articles/programming/ddd/intro-ddd.mdx`](./src/content/articles/programming/ddd/intro-ddd.mdx) |
 | 16 | 深入 Lit 3 裝飾器底層：微任務調度、時序陷阱 | programming | `deep-dive-lit-3-decorators-runtime-and-microtasks` | [`src/content/articles/programming/deep-dive-lit-3-decorators-runtime-and-microtasks.mdx`](./src/content/articles/programming/deep-dive-lit-3-decorators-runtime-and-microtasks.mdx) |
-| 17 | JavaScript/TypeScript 異步邊界防禦指南：從 ECMAScript Reaction 規範到強類型異常控制流 | TypeScript / JavaScript / AsyncArchitecture | `javascript-promise-defensive-programming-error-handling` | [`src/content/articles/programming/js-promise-sync-throw-rejection-pitfall.mdx`](./src/content/articles/programming/js-promise-sync-throw-rejection-pitfall.mdx) |
+| 17 | JavaScript/TypeScript 異步邊界防禦指南：從 ECMAScript Reaction 規範到強類型異常控制流 | TypeScript / JavaScript / Async Architecture | `javascript-promise-defensive-programming-error-handling` | [`src/content/articles/programming/js-promise-sync-throw-rejection-pitfall.mdx`](./src/content/articles/programming/js-promise-sync-throw-rejection-pitfall.mdx) |
 | 18 | 深入 Lit 3 響應式渲染管線與生命週期架構：原生 DOM 到異步調度狀態機的解構 | programming | `lit-3-lifecycle-architecture-and-reactive-scheduling` | [`src/content/articles/programming/litjs/lit-3-lifecycle-architecture-and-reactive-scheduling.mdx`](./src/content/articles/programming/litjs/lit-3-lifecycle-architecture-and-reactive-scheduling.mdx) |
-| 19 | Material Color Utilities 與 MD3 Design Tokens 硬核指南：從 HCT 色彩學底層到現代 Web 性能工程 | programming / mcu | `2JyGtbABY90AxTJr0bYv-` | [`src/content/articles/programming/mcu/material-color-utilities-md3-tokens-guide/index.mdx`](./src/content/articles/programming/mcu/material-color-utilities-md3-tokens-guide/index.mdx) |
+| 19 | Material Color Utilities 與 MD3 Design Tokens：從 HCT 感知幾何到動態主題架構 | programming | `2JyGtbABY90AxTJr0bYv-` | [`src/content/articles/programming/mcu/material-color-utilities-md3-tokens-guide/index.mdx`](./src/content/articles/programming/mcu/material-color-utilities-md3-tokens-guide/index.mdx) |
 | 20 | 淺入淺出原生 Custom Elements 生命週期 | programming | `native-web-components-lifecycle-deep-dive` | [`src/content/articles/programming/native-web-components-lifecycle-deep-dive/index.mdx`](./src/content/articles/programming/native-web-components-lifecycle-deep-dive/index.mdx) |
-| 21 | Result 模式與 ROP 軌道導向編碼程式 | programming | `sbldsvQi1K4JXOYBZhdrV` | [`src/content/articles/programming/result-design-mode.mdx`](./src/content/articles/programming/result-design-mode.mdx) |
-| 22 | Clash Verge Rev 配置指南 | proxy | `nEY3yeeXWvTN2Qb5SFTN0` | [`src/content/articles/proxy/clash-verge-configuration.mdx`](./src/content/articles/proxy/clash-verge-configuration.mdx) |
-| 23 | React Learning Day 1: useState, useReducer, useEffect, useRef | react-learning-notes | `dulukHEzRAVSiajMWTLao` | [`src/content/articles/react-learning-notes/01.mdx`](./src/content/articles/react-learning-notes/01.mdx) |
-| 24 | React Learning Day 2: Events | react-learning-notes | `LxjweVVQLhwDyyYCO0MTO` | [`src/content/articles/react-learning-notes/02.mdx`](./src/content/articles/react-learning-notes/02.mdx) |
-| 25 | React Learning Day 3: useCallback, useMemo, memo | react-learning-notes | `XEziOxkNzFPr3lpC3uSV6` | [`src/content/articles/react-learning-notes/03.mdx`](./src/content/articles/react-learning-notes/03.mdx) |
-| 26 | React Learning Day 4: Context | react-learning-notes | `dzu7MJQuq-HMQ0Tl3BXZh` | [`src/content/articles/react-learning-notes/04.mdx`](./src/content/articles/react-learning-notes/04.mdx) |
-| 27 | React Learning Day 5: React Redux Part 1 | react-learning-notes | `X-wEeuobC4AZfCFyvvl10` | [`src/content/articles/react-learning-notes/05.mdx`](./src/content/articles/react-learning-notes/05.mdx) |
-| 28 | React Learning Day 6: React Redux Part 2 | react-learning-notes | `nsysHpD9k2cSvO2Asabdu` | [`src/content/articles/react-learning-notes/06.mdx`](./src/content/articles/react-learning-notes/06.mdx) |
+| 21 | Redux Toolkit 的狀態本質、領域實戰與深水區細節 | programming / redux | `DfUTlc6shDaMLendHQcMu` | [`src/content/articles/programming/redux/index.mdx`](./src/content/articles/programming/redux/index.mdx) |
+| 22 | Result 模式與 ROP 軌道導向編碼程式 | programming | `sbldsvQi1K4JXOYBZhdrV` | [`src/content/articles/programming/result-design-mode.mdx`](./src/content/articles/programming/result-design-mode.mdx) |
+| 23 | Clash Verge Rev 配置指南 | proxy | `nEY3yeeXWvTN2Qb5SFTN0` | [`src/content/articles/proxy/clash-verge-configuration.mdx`](./src/content/articles/proxy/clash-verge-configuration.mdx) |
+| 24 | React Learning Day 1: useState, useReducer, useEffect, useRef | react-learning-notes | `dulukHEzRAVSiajMWTLao` | [`src/content/articles/react-learning-notes/01.mdx`](./src/content/articles/react-learning-notes/01.mdx) |
+| 25 | React Learning Day 2: Events | react-learning-notes | `LxjweVVQLhwDyyYCO0MTO` | [`src/content/articles/react-learning-notes/02.mdx`](./src/content/articles/react-learning-notes/02.mdx) |
+| 26 | React Learning Day 3: useCallback, useMemo, memo | react-learning-notes | `XEziOxkNzFPr3lpC3uSV6` | [`src/content/articles/react-learning-notes/03.mdx`](./src/content/articles/react-learning-notes/03.mdx) |
+| 27 | React Learning Day 4: Context | react-learning-notes | `dzu7MJQuq-HMQ0Tl3BXZh` | [`src/content/articles/react-learning-notes/04.mdx`](./src/content/articles/react-learning-notes/04.mdx) |
+| 28 | React Learning Day 5: React Redux Part 1 | react-learning-notes | `X-wEeuobC4AZfCFyvvl10` | [`src/content/articles/react-learning-notes/05.mdx`](./src/content/articles/react-learning-notes/05.mdx) |
+| 29 | React Learning Day 6: React Redux Part 2 | react-learning-notes | `nsysHpD9k2cSvO2Asabdu` | [`src/content/articles/react-learning-notes/06.mdx`](./src/content/articles/react-learning-notes/06.mdx) |

@@ -52,6 +52,7 @@
         "bundle:mcu": "npx esbuild ./scripts/mcu-entry.js --bundle --format=esm --minify --sourcemap --outfile=public/vendor/material-color-utilities.js",
         "bundle:vendor": "npm run bundle:dc && npm run bundle:mcu",
         "catalog": "node scripts/generate-catalog.js",
+        "check": "astro check",
         "dev": "astro dev",
         "guid": "node -e \"import { nanoid } from 'nanoid'; console.log(nanoid())\"",
         "preview": "astro preview",

@@ -1,15 +1,95 @@
 // @ts-check
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import mdx from '@astrojs/mdx'
 import sitemap from '@astrojs/sitemap'
 import tailwindcss from '@tailwindcss/vite'
 import { defineConfig } from 'astro/config'
+
+/**
+ * Collect article IDs whose frontmatter `status.isVisible` is not `true`
+ * so hidden/draft articles are excluded from the generated sitemap.
+ * @returns {Set<string>}
+ */
+function getHiddenArticleIds() {
+    const articlesDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'src', 'content', 'articles')
+    /** @type {Set<string>} */
+    const hiddenIds = new Set()
+    if (!fs.existsSync(articlesDir)) {
+        return hiddenIds
+    }
+
+    /**
+     * @param {string} dir
+     * @returns {string[]}
+     */
+    const collectFiles = (dir) => {
+        const entries = fs.readdirSync(dir, { withFileTypes: true })
+        /** @type {string[]} */
+        const files = []
+        for (const entry of entries) {
+            const fullPath = path.join(dir, entry.name)
+            if (entry.isDirectory()) {
+                files.push(...collectFiles(fullPath))
+            } else if (entry.isFile() && /\.(md|mdx)$/i.test(entry.name)) {
+                files.push(fullPath)
+            }
+        }
+        return files
+    }
+
+    for (const filePath of collectFiles(articlesDir)) {
+        const content = fs.readFileSync(filePath, 'utf-8')
+        const fmMatch = content.match(/^---\r?\n([\s\S]*?)\r?\n---/)
+        const fm = fmMatch?.[1]
+        if (!fm) {
+            continue
+        }
+        const idMatch = fm.match(/^id:\s*(?:"([^"]*)"|'([^']*)'|([^\s#]+))/m)
+        const id = idMatch ? (idMatch[1] ?? idMatch[2] ?? idMatch[3] ?? '').trim() : ''
+        if (!id) {
+            continue
+        }
+
+        const statusBlockMatch = fm.match(/^status:\s*\r?\n((?:[ \t]+.*\r?\n?)*)/m)
+        const statusBlock = statusBlockMatch?.[1]
+        let isVisible = false
+        if (statusBlock) {
+            const visibleMatch = statusBlock.match(/^[ \t]+isVisible:\s*(true|false)\b/m)
+            if (visibleMatch) {
+                isVisible = visibleMatch[1] === 'true'
+            }
+        }
+        if (!isVisible) {
+            hiddenIds.add(id)
+        }
+    }
+
+    return hiddenIds
+}
+
+const hiddenArticleIds = getHiddenArticleIds()
 
 // https://astro.build/config
 export default defineConfig({
     site: "https://blog.sandlada.com",
     trailingSlash: "always",
     output: "static",
-    integrations: [mdx({}), sitemap()],
+    integrations: [
+        mdx({}),
+        sitemap({
+            filter: (page) => {
+                const pathname = new URL(page).pathname.replace(/\/+$/, '')
+                const match = pathname.match(/^\/article\/([^/]+)$/)
+                const articleId = match?.[1]
+                if (articleId && hiddenArticleIds.has(articleId)) {
+                    return false
+                }
+                return true
+            },
+        }),
+    ],
     vite: {
         resolve: {
             tsconfigPaths: true,
