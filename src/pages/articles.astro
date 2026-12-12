@@ -12,7 +12,17 @@ import RootHTMLLayout from '../layouts/RootHTMLLayout.astro';
 import { getAllArticles } from '../features/article/data/get-all-articles';
 import { filterVisibleArticles } from '../features/article/model/filter-visible-articles';
 
-const articles = filterVisibleArticles(await getAllArticles());
+const articles = filterVisibleArticles(await getAllArticles()).map((article) => ({
+    id: article.data.id,
+    title: article.data.meta.title,
+    description: article.data.meta.description,
+    keywords: article.data.meta.keywords,
+    author: article.data.meta.author,
+    publishedAt:
+        article.data.meta.publishedAt instanceof Date
+            ? article.data.meta.publishedAt.toISOString()
+            : String(article.data.meta.publishedAt),
+}));
 
 const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
 ---
@@ -37,8 +47,8 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
     />
 
     <NavigationablePageLayout slot="body">
-        <NavigationBar slot="navigation-bar" activeLabel="Home" />
-        <NavigationRail slot="navigation-rail" activeLabel="Home" />
+        <NavigationBar slot="navigation-bar" />
+        <NavigationRail slot="navigation-rail" />
         <div slot="content">
             <PageHeader />
             <SearchBar id="search-bar" />
@@ -50,94 +60,40 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
     <!-- Render Articles -->
     <script is:inline define:vars={{ articles }} slot="after-body">
         /**
-         *
+         * @typedef {{
+         *     id: string
+         *     title: string
+         *     description: string
+         *     keywords: Array<string>
+         *     author: string
+         *     publishedAt: string
+         * }} SearchArticleItem
+         */
+
+        /**
          * @param host {HTMLElement}
-         * @param articles {Array<{
-         *      body: string
-         *      collection: string
-         *      data: {
-         *          category: string[]
-         *          order: number
-         *          related: string[]
-         *          references: Array<{ id?: string; url?: string }>
-         *          meta: {
-         *              title: string
-         *              author: string
-         *              description: string
-         *              keywords: Array<string>
-         *              createdAt: Date
-         *              publishedAt: Date
-         *              updatedAt: Date
-         *              language: string
-         *          }
-         *          hasOverview: boolean
-         *          overview: string | null
-         *          status: {
-         *              isDraft: boolean
-         *              isVisible: boolean
-         *              isFeatured: boolean
-         *          }
-         *          hasCover: boolean
-         *          cover: {
-         *              image: unknown | null
-         *              alt: string | null
-         *          }
-         *      }
-         *      id: string
-         *      slug: string
-         * }>}
+         * @param articles {Array<SearchArticleItem>}
          */
         const renderArticles = (host, articles) => {
             /**
-             * @param article {{
-             *      body: string
-             *      collection: string
-             *      data: {
-             *          category: string[]
-             *          order: number
-             *          meta: {
-             *              title: string
-             *              author: string
-             *              description: string
-             *              keywords: Array<string>
-             *              createdAt: Date
-             *              publishedAt: Date
-             *              updatedAt: Date
-             *              language: string
-             *          }
-             *          hasOverview: boolean
-             *          overview?: string | null
-             *          status: {
-             *              isDraft: boolean
-             *              isVisible: boolean
-             *              isFeatured: boolean
-             *          }
-             *          hasCover: boolean
-             *          cover: {
-             *              image: unknown | null
-             *              alt: string | null
-             *          }
-             *      }
-             *      id: string
-             *      slug: string
-             * }}
+             * @param article {SearchArticleItem}
              */
             const createArticle = (article) => {
                 const container = document.createElement('a');
-                container.href = `/article/${article.data.id}/`;
+                container.href = `/article/${article.id}/`;
                 container.classList.add('article-show-item');
                 container.tabIndex = 0;
 
                 const title = document.createElement('h3');
-                title.textContent = article.data.meta.title;
+                title.textContent = article.title;
                 title.classList.add('title');
                 const desc = document.createElement('p');
-                desc.textContent = article.data.meta.description;
+                desc.textContent = article.description;
                 desc.classList.add('description');
                 const author = document.createElement('p');
-                author.textContent = article.data.meta.author;
+                author.textContent = article.author;
                 author.classList.add('author');
-                const tags = article.data.meta.keywords
+                const tags = article.keywords
                     .map((key) => ({
                         key: key,
                         element: document.createElement('span'),
@@ -202,25 +158,19 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
 
                     pass = false;
 
-                    const value = e.detail?.value ?? e.target?.value ?? '';
+                    const value = (e.detail?.value ?? e.target?.value ?? '').toLowerCase();
 
                     let queriedArticles;
-                    if (value.length === 0 || value === '') {
+                    if (value.length === 0) {
                         queriedArticles = articles;
                     } else {
-                        queriedArticles = articles.filter((article) => {
-                            if (
-                                article.data.meta.title.indexOf(value) !== -1 ||
-                                article.data.meta.description.indexOf(value) !== -1 ||
-                                article.data.meta.keywords.join('').indexOf(value) !== -1 ||
-                                article.data.meta.author.indexOf(value) !== -1 ||
-                                article.body.indexOf(value) !== -1 ||
-                                article.data.meta.publishedAt.indexOf(value) !== -1
-                            ) {
-                                return true;
-                            }
-                            return false;
-                        });
+                        queriedArticles = articles.filter((article) =>
+                            article.title.toLowerCase().includes(value) ||
+                            article.description.toLowerCase().includes(value) ||
+                            article.keywords.join('').toLowerCase().includes(value) ||
+                            article.author.toLowerCase().includes(value) ||
+                            article.publishedAt.toLowerCase().includes(value),
+                        );
                     }
 
                     view.dispatchEvent(
@@ -279,8 +229,8 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
 
     .article-show-item {
         display: grid;
-        grid-template-rows: auto 1fr auto;
-        grid-template-columns: 1fr auto auto;
+        grid-template-rows: auto 1fr auto auto;
+        grid-template-columns: 1fr;
         box-sizing: border-box;
         position: relative;
         outline: none;
@@ -339,29 +289,6 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
                 background: var(--md-sys-color-surface);
             }
             color: var(--md-sys-color-on-surface-variant);
-        }
-
-        & > .cover-image {
-            width: 100%;
-            height: 100%;
-            aspect-ratio: 1280 / 640;
-            object-fit: cover;
-            object-position: center;
-            max-width: 96px;
-            border-start-end-radius: inherit;
-            border-end-end-radius: inherit;
-            border-start-start-radius: 16px;
-            border-end-start-radius: 16px;
-
-            @media (min-width: 600px) {
-                max-width: 128px;
-            }
-            @media (min-width: 840px) {
-                max-width: 196px;
-            }
-
-            grid-column: 2/3;
-            grid-row: 1/4;
         }
 
         &:hover,

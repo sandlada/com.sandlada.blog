@@ -21,7 +21,7 @@ import CheckS from '@material-design-icons/svg/round/check.svg?raw'
         button.dataset.bound = 'true'
 
         if(!navigator.clipboard) {
-            console.warn(`Your Borwser don't support Clipboard API.`)
+            console.warn(`Your browser doesn't support Clipboard API.`)
             button.remove()
             return
         }
@@ -33,16 +33,21 @@ import CheckS from '@material-design-icons/svg/round/check.svg?raw'
                 return
             }
             pass = false
-            const urlToCopy = window.location.href
-            await navigator.clipboard.writeText(urlToCopy)
-            shareIcon.classList.remove('active')
-            checkIcon.classList.add('active')
-            await new Promise(resolve => setTimeout(() => {
-                shareIcon.classList.add('active')
-                checkIcon.classList.remove('active')
-                resolve()
-            }, 2000))
-            pass = true
+            try {
+                const urlToCopy = window.location.href
+                await navigator.clipboard.writeText(urlToCopy)
+                shareIcon.classList.remove('active')
+                checkIcon.classList.add('active')
+                await new Promise(resolve => setTimeout(() => {
+                    shareIcon.classList.add('active')
+                    checkIcon.classList.remove('active')
+                    resolve()
+                }, 2000))
+            } catch (error) {
+                console.error('Failed to copy article link:', error)
+            } finally {
+                pass = true
+            }
         })
     }
 

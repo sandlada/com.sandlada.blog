@@ -38,7 +38,14 @@ const { headings } = Astro.props
             return
         }
 
-        contentWrapper.style.maxHeight = '0px'
+        contentWrapper.style.maxHeight = button.dataset.state === 'expanded'
+            ? `${contentWrapper.scrollHeight}px`
+            : '0px'
+
+        if (button.dataset.bound === 'true') {
+            return
+        }
+        button.dataset.bound = 'true'
 
         button.addEventListener('click', () => {
             if(button.dataset.state === 'collapsed') {

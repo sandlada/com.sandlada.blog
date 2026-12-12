@@ -12,6 +12,24 @@
 <script>
     import type { MDCSelect } from '@sandlada/mdc/components/select';
 
+    const FONT_STORAGE_KEY = 'article-font-style';
+
+    const readStoredFont = (): 'sans' | 'serif' => {
+        try {
+            return localStorage.getItem(FONT_STORAGE_KEY) === 'serif' ? 'serif' : 'sans';
+        } catch {
+            return 'sans';
+        }
+    };
+
+    const writeStoredFont = (font: 'sans' | 'serif') => {
+        try {
+            localStorage.setItem(FONT_STORAGE_KEY, font);
+        } catch {
+            // Ignore storage errors when localStorage is restricted.
+        }
+    };
+
     document.addEventListener('astro:page-load', async () => {
         await Promise.all([
             customElements.whenDefined('mdc-select'),
@@ -37,13 +55,20 @@
             );
         };
 
-        fontSelect.selectedIndex = 0;
+        const initialFont = readStoredFont();
+        fontSelect.value = initialFont;
+        fontSelect.selectedIndex = initialFont === 'serif' ? 1 : 0;
 
-        fontSelect.addEventListener('change', () => {
-            updateRootAttribute(getSelectedFont());
-        });
+        if (fontSelect.dataset.bound !== 'true') {
+            fontSelect.dataset.bound = 'true';
+            fontSelect.addEventListener('change', () => {
+                const selectedFont = getSelectedFont();
+                writeStoredFont(selectedFont);
+                updateRootAttribute(selectedFont);
+            });
+        }
 
-        updateRootAttribute(getSelectedFont());
+        updateRootAttribute(initialFont);
     });
 </script>
 

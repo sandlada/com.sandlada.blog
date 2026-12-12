@@ -151,4 +151,27 @@ describe('searchArticles', () => {
         expect(searchArticles([a1, a2], 'TypeScript').map((a) => a.data.id)).toEqual(['a1'])
         expect(searchArticles([a1, a2], 'palettes').map((a) => a.data.id)).toEqual(['a2'])
     })
+
+    it('matches queries case-insensitively across fields', () => {
+        const a1 = makeArticle({
+            id: 'a1',
+            title: 'Functional Programming in TypeScript',
+            description: 'Pure Pipelines',
+            author: 'Kai-Orion',
+            keywords: ['FP', 'TypeScript'],
+            body: 'Immutable pipelines and pure functions.',
+        })
+        const a2 = makeArticle({
+            id: 'a2',
+            title: 'Material Design 3 Tokens',
+            author: 'other-author',
+            keywords: ['MD3'],
+            body: 'Color palettes.',
+        })
+
+        expect(searchArticles([a1, a2], 'typescript').map((a) => a.data.id)).toEqual(['a1'])
+        expect(searchArticles([a1, a2], 'PALETTES').map((a) => a.data.id)).toEqual(['a2'])
+        expect(searchArticles([a1, a2], 'md3').map((a) => a.data.id)).toEqual(['a2'])
+        expect(searchArticles([a1, a2], 'KAI-ORION').map((a) => a.data.id)).toEqual(['a1'])
+    })
 })
