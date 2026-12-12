@@ -277,6 +277,13 @@ const jsonLd = buildArticleJsonLd(entry, WebsiteCover.src);
             color: var(--md-sys-color-on-surface-variant);
         }
 
+        hr {
+            all: unset;
+            display: flex;
+            height: 1px;
+            background: var(--md-sys-color-outline);
+        }
+
         h1 {
             @apply emphasized-display-small font-semibold md:emphasized-display-medium md:font-bold lg:emphasized-display-large lg:font-bold;
         }
@@ -296,22 +303,8 @@ const jsonLd = buildArticleJsonLd(entry, WebsiteCover.src);
             @apply title-small;
         }
 
-        p {
+        p:not(.article-authors *) {
             @apply body-medium lg:body-large;
-        }
-
-        blockquote {
-            all: unset;
-            display: inline-flex;
-            width: 100%;
-            box-sizing: border-box;
-            border-radius: 12px;
-            padding-inline: 24px;
-            padding-block: 8px;
-            @apply bg-surface-container;
-        }
-        blockquote :is(*) {
-            @apply text-on-surface-variant;
         }
 
         a {
@@ -354,6 +347,7 @@ const jsonLd = buildArticleJsonLd(entry, WebsiteCover.src);
             box-sizing: border-box;
             max-width: 100%;
             overflow: auto;
+            margin-block: 24px;
 
             width: 100%;
             @media (min-width: 840px) {
@@ -420,6 +414,7 @@ const jsonLd = buildArticleJsonLd(entry, WebsiteCover.src);
             box-sizing: border-box;
             padding-inline: 24px;
             padding-block: 24px;
+            margin-block: 24px;
         }
         .katex-display {
             max-width: 100%;
@@ -433,6 +428,30 @@ const jsonLd = buildArticleJsonLd(entry, WebsiteCover.src);
             overflow-x: auto;
             @apply body-small md:body-medium;
             font-family: 'Jetbrains Mono', 'Noto Sans Mono', 'monospace';
+        }
+
+        blockquote {
+            all: unset;
+            @apply body-medium;
+            display: inline-flex;
+            width: 100%;
+            border-radius: 24px;
+            background: var(--md-sys-color-surface-container);
+            color: var(--md-sys-color-on-surface);
+            fill: currentColor;
+            box-sizing: border-box;
+            padding-inline: 24px;
+            padding-block: 16px;
+            margin-block: 24px;
+        }
+        blockquote :is(*) {
+            color: var(--md-sys-color-on-surface);
+            fill: currentColor;
+        }
+        blockquote :is(p) {
+            @apply body-medium;
+            padding: 0;
+            margin: 0;
         }
     }
     :root:not([dark]) pre.astro-code .line span {
