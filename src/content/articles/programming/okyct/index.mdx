@@ -1,0 +1,228 @@
+---
+id: "lqrJPsI8Vf1b8jfmvnglv"
+category: ["programming"]
+order: 1
+
+meta:
+    title: "OKYCT：零依賴的感知色彩與動態主題引擎"
+    description: "介紹 @sandlada/okyct 的核心能力、實戰用法與同類庫選型對比，協助你在前端與設計系統中落地感知一致、無障礙合規且可直出 CSS 與 Tailwind v4 的動態主題。"
+    authors: ["Kai Orion"]
+    keywords: [
+        "OKYCT",
+        "Design Tokens",
+        "Dynamic Theme",
+        "Material Design 3",
+        "Tailwind CSS v4",
+        "WCAG",
+        "APCA",
+        "Display P3",
+        "OKLCH",
+        "TypeScript"
+    ]
+    createdAt: 2026-12-12
+    publishedAt: 2026-12-12
+    updatedAt: 2026-12-12
+    language: "zh_Hant"
+
+hasOverview: true
+overview: "本文介紹零運行時依賴的 TypeScript 色彩與動態主題引擎 @sandlada/okyct。你將了解它如何解決傳統調色模型的色相漂移與工具斷層問題，掌握主題生成、WCAG 與 APCA 對比度求解、狀態層疊加審計與 Token 導出流程，並獲得與 Google MCU 及 Culori 的選型對比參考。"
+
+status:
+    isDraft: false
+    isVisible: true
+    isFeatured: true
+
+hasCover: true
+cover:
+    image: index.cover.png
+    alt: "OKYCT：零依賴的感知色彩與動態主題引擎文章封面，淺色顆粒漸層背景搭配深青色 OKYCT 標題與副標題"
+
+related: ["2JyGtbABY90AxTJr0bYv-"]
+references:
+    - url: "https://okyct.sandlada.com"
+    - url: "https://github.com/sandlada/okyct"
+---
+
+# OKYCT：零依賴的感知色彩與動態主題引擎
+
+`@sandlada/okyct` 是一套零運行時依賴的 TypeScript 感知色彩與動態主題引擎。你只需要傳入一個品牌主色，就能生成符合無障礙標準的亮暗模式主題，並直接導出 CSS Variables、Tailwind CSS v4 配置、W3C Design Tokens 或 TypeScript 物件。
+
+本文適合前端工程師與設計系統開發者閱讀，預設你已熟悉 TypeScript 與基礎 CSS 樣式開發。閱讀後，你可以掌握以下內容：
+
+- OKYCT 解決的實際問題與生態組成。
+- 使用 OKYCT 進行主題生成、對比度求解與無障礙審計的標準流程。
+- OKYCT 與 Google Material Color Utilities、Culori 的能力差異與選型準則。
+
+---
+
+## 1. 什麼是 OKYCT
+
+在現代前端與設計系統開發中，色彩工程通常面臨兩類痛點：
+
+1. **傳統調色模型與視覺感知脫節**：在 HSL 中固定飽和度與亮度、僅切換色相角時，藍色與黃色呈現出的視覺明暗差異極大；調整明度時也常出現色相偏移，導致跨色盤的介面層次難以對齊。
+2. **通用工具庫與設計系統之間的斷層**：通用色彩轉換庫擅長格式解析與插值，卻不提供語義調色盤與主題規則；傳統設計系統配色庫則較少覆蓋 APCA 對比度、半透明狀態層疊加檢查或 Tailwind CSS v4 導出。
+
+OKYCT 將「感知一致的色彩空間計算」、「無障礙對比度求解」與「Material Design 3 風格的動態主題系統」整合在同一個純 TypeScript 套件中，免去團隊自行拼湊多套色彩庫與膠水腳本的維護成本。
+
+### 生態與倉庫組成
+
+| 組成部分 | 套件／位址 | 職責定位 |
+| :--- | :--- | :--- |
+| **核心引擎** | `@sandlada/okyct` | 提供色彩轉換、對比度求解、主題生成、無障礙審計與多格式 Token 導出。 |
+| **線上工作台** | `OKYCT Studio` (`okyct.sandlada.com`) | 提供視覺化調色盤預覽、變體切換與即時對比度檢視。 |
+| **基準測試套件** | `@sandlada/benchmark` | 用於對比 OKYCT、Google MCU 與 Culori 的轉換耗時、色相穩定度與對比度達標率。 |
+
+---
+
+## 2. 使用 OKYCT 能得到什麼
+
+引入 `@sandlada/okyct` 後，你可以在單一依賴內取得四項核心能力：
+
+- **穩定的感知色彩與寬色域輸出**：支援 Hex、RGB、Display P3 與 CSS Color 4 `oklch()` 格式轉換；在調整明暗或切換配色變體時維持色相穩定，避免常見的藍紫區間偏色。
+- **雙標準無障礙求解與狀態疊加審計**：同時支援 WCAG 2.1 與 APCA 對比度計算及安全明度求解；內建色覺缺陷模擬與可區分度檢查；支援驗證按鈕 hover、pressed 等半透明狀態層疊加後的實際對比度。
+- **開箱即用的動態主題與語義調和**：內建 `tonalSpot`、`vibrant`、`expressive`、`neutral`、`monochrome`、`fidelity` 六種配色變體，支援擴展自定義變體、圖片種子色提取，以及將 `error`、`warning`、`success`、`info` 語義色向品牌主色自然調和。
+- **現代化 Design Tokens 導出與組合管線**：一鍵輸出 CSS Variables、Tailwind CSS v4、W3C Design Tokens 與 TypeScript；並提供柯里化函式式工具，方便加上專案前綴、轉換命名風格或封裝為特定 CSS 選擇器區塊。
+
+> **Note**：`@sandlada/okyct` 亦內建針對自發光顯示面板的可選優化與功耗審計介面，當你的專案有特定螢幕適配需求時可直接啟用，一般 Web 應用保持預設設定即可。
+
+---
+
+## 3. 快速開始與實戰指南
+
+以下四個任務依序涵蓋日常開發最常使用的工作流。每個範例對應文章同目錄下的獨立可執行檔案，透過 JS CDN 引入即可運行。
+
+### 3.1 生成第一個動態主題
+
+當你只有一個品牌主色、需要快速產出完整的亮暗模式配色與 CSS 樣式時，使用 `createTheme`。
+
+```js
+// quick-start.mjs
+const theme = createTheme({
+    sourceHex: '#3B82F6',
+    variant: 'vibrant',
+    contrastLevel: 0,
+})
+
+const darkScheme = theme.scheme('dark')
+const cssVariables = theme.export('css')
+const tailwindV4 = theme.export('tailwind-v4')
+
+console.log('primary (dark):', darkScheme.primary)
+console.log('onPrimary (dark):', darkScheme.onPrimary)
+console.log('CSS preview:\n', cssVariables.slice(0, 240))
+console.log('Tailwind v4 preview:\n', tailwindV4.slice(0, 240))
+```
+
+`theme.scheme()` 在未傳入參數時預設回傳 `'dark'` 模式；`theme.export()` 則可依傳入格式直接產出整份樣式字串，無需手動遍歷色票。
+
+### 3.2 轉換色彩空間與求解安全對比度
+
+當你在實作自訂元件、需要將單一色彩轉換為廣色域 CSS 字串，或需要根據已知背景色反推符合無障礙標準的文字明度時，直接呼叫色彩轉換與求解函式。
+
+```js
+// color-and-contrast.mjs
+const brand = hexToOkyct('#3B82F6')
+
+const p3Css = okyctToDisplayP3Css(brand)
+const oklchCss = okyctToOklchCss(brand)
+
+const wcagSolution = solveTonesForContrast(brand, 4.5)
+const apcaSolution = solveTonesForApca(brand, 60)
+
+const accessibleLightText = okyctToHex({
+    ...brand,
+    t: wcagSolution.lightForegroundTone ?? 100,
+})
+```
+
+> **Tip**：`okyctToHex` 與 `okyctToDisplayP3Css` 會自動處理目標色域邊界；`okyctToOklchCss` 則輸出未經色域壓縮的 CSS Color 4 `oklch()` 字串，適合需要保留原始感知座標並交由瀏覽器渲染的場景。
+
+### 3.3 驗證整套主題與互動狀態疊加
+
+許多設計系統在靜態色票階段能通過對比度檢查，但按鈕套用半透明 hover 或 pressed 狀態層後，文字可讀性卻可能下降。你可以透過內建審計與疊加模擬函式，在建置期或測試階段攔截這類問題。
+
+```js
+// audit-and-stacking.mjs
+const theme = createTheme({
+    sourceHex: '#3B82F6',
+    variant: 'tonalSpot',
+})
+
+const lightScheme = theme.scheme('light')
+
+const contrastFailures = auditSchemeContrast(lightScheme).filter(
+    (item) => !item.wcagPassAA || !item.apcaPass
+)
+const cvdWarnings = auditSchemeCvd(lightScheme).filter((item) => !item.separable)
+
+const hoveredSurface = stackStateLayers(['hovered'])({
+    base: lightScheme.primary,
+    stateColor: lightScheme.onPrimary,
+})
+const stackedReport = auditStackedContrast(lightScheme.onPrimary)(hoveredSurface)
+```
+
+`auditSchemeContrast` 會一次檢查所有標準前景與背景配對的 WCAG AA/AAA 與 APCA 達標狀態；`auditSchemeCvd` 則會檢測 `error`、`warning`、`success` 等語義色在色覺缺陷模擬下是否仍具備足夠區分度。
+
+### 3.4 自定義變體與處理 Token 輸出
+
+若內建變體無法完全貼合品牌規範，你可以使用 `extendVariant` 基於現有變體微調特定角色的色相偏移或色度比例，再透過函式式算子整理 Token 鍵名並輸出 CSS 規則。
+
+```js
+// custom-variant-pipeline.mjs
+const brandVariant = extendVariant(getBuiltInVariant('tonalSpot'), {
+    id: 'brand-compact',
+    name: 'Brand Compact',
+    roles: {
+        secondary: {
+            hue: { mode: 'offset', degrees: 30 },
+            chroma: { mode: 'scale', factor: 0.55, min: 0.05 },
+        },
+    },
+})
+
+const theme = createTheme({
+    sourceHex: '#2563EB',
+    variant: brandVariant,
+})
+
+const rawTokens = toTokenDictionary(theme.scheme('light'))
+const prefixedTokens = withPrefix('brand')(renameCase('kebab')(rawTokens))
+const cssBlock = toCssRuleBlock(':root[data-theme="brand"]')(prefixedTokens)
+```
+
+這套資料置後（data-last）的柯里化算子方便與既有的建置腳本串接，讓你統一控制前綴、大小寫格式與目標 CSS 選擇器。
+
+---
+
+## 4. 同類工具對比與選型指南
+
+在前端色彩領域，`@material/material-color-utilities`（Google MCU）與 `culori` 是最常見的兩個參考座標。下表從工程整合與日常開發能力進行對比：
+
+| 對比維度 | `@sandlada/okyct` | `@material/material-color-utilities` | `culori` |
+| :--- | :--- | :--- | :--- |
+| **核心定位** | 感知色彩計算 + 動態主題 + 無障礙審計 + Token 導出 | Material Design 3 官方色彩與主題參考實作 | 通用色彩空間解析、轉換、混色與插值工具庫 |
+| **運行時依賴** | 零外部依賴 | 零外部依賴 | 零外部依賴 |
+| **寬色域支援** | 支援 sRGB、Display P3 與 `oklch()` | 以 sRGB / ARGB 整數與 HCT 為主 | 支援數十種色彩空間（含 P3、OKLCH 等） |
+| **對比度與無障礙** | WCAG 2.1 + APCA 求解、整套主題審計、CVD 模擬、狀態層疊加驗證 | 內建基於對比度等級的 Tone 曲線 | 僅提供基礎對比度與色差計算函式 |
+| **Design Tokens 導出** | 內建 CSS Variables、Tailwind v4、W3C DTCG、TypeScript 導出與命名管線 | 不內建前端 CSS / Tailwind 導出器 | 不提供設計系統與 Token 導出 |
+| **自定義變體擴展** | 提供 `defineVariant` / `extendVariant` 宣告式規則 | 需自行繼承並覆寫 `DynamicScheme` 類別 | 不適用 |
+
+### 選型建議
+
+- **選擇 `@sandlada/okyct`**：適合自建或維護 Web 設計系統、需要支援 Tailwind CSS v4 或 W3C Design Tokens 導出、同時重視 WCAG 與 APCA 無障礙自動檢查與狀態疊加驗證的團隊。
+- **選擇 Google MCU**：適合需要與 Android / Flutter Material Design 3 原生系統行為維持像素級與數值級一致的跨平台產品。
+- **選擇 `culori`**：適合資料視覺化、影像處理或編輯器工具等只需要底層多色彩空間解析、漸層插值與色域轉換，不需要主題系統與設計規範的場景。
+
+---
+
+## 5. 摘要與下一步
+
+`@sandlada/okyct` 將色彩轉換、無障礙求解、狀態層疊加審計與多格式 Token 導出收斂到同一套零依賴 TypeScript API 中，大幅減少設計系統在工程落地時的樣板代碼與跨工具摩擦。
+
+> **Important**：`@sandlada/okyct` 目前仍處於積極演進階段。在導入生產專案前，建議先透過鎖定套件版本與執行團隊內部的對比度測試來確保輸出穩定。
+
+### 下一步
+
+- 前往 [OKYCT Studio](https://okyct.sandlada.com) 線上預覽不同種子色與變體的實際配色效果。
+- 若你想進一步了解 Google Material Design 3 的傳統方案與 Design Tokens 實作細節，可延伸閱讀站內的 [Material Color Utilities 與 MD3 Design Tokens 指南](/article/2JyGtbABY90AxTJr0bYv-/)。
