@@ -32,38 +32,72 @@ const { font = 'sans', lang = 'zh-Hant', language = 'traditional-chinese', autoG
             }
         </style>
 
+        <script is:inline>
+            try {
+                const raw = localStorage.getItem('app-theme');
+                if (raw) {
+                    const parsed = JSON.parse(raw);
+                    const isDark = parsed?.data?.isDark ?? parsed?.isDark;
+                    if (isDark === true) {
+                        document.documentElement.setAttribute('dark', '');
+                    } else if (isDark === false) {
+                        document.documentElement.removeAttribute('dark');
+                    }
+                }
+            } catch {}
+        </script>
+
         <!-- Import Modules -->
         <script is:inline type="importmap">
             {
                 "imports": {
-                    "@sandlada/document-context": "https://esm.sh/@sandlada/document-context@0.0.1-20260822.a",
+                    "@sandlada/document-context": "/vendor/document-context.js",
                     "@material/material-color-utilities": "/vendor/material-color-utilities.js"
                 }
             }
         </script>
 
         <script is:inline type="module">
-            import { createContext, mount, pipe, select, update, withBridge, withHook } from '@sandlada/document-context';
+            import { createContext, mount, pipe, select, subscribe, update, withBridge, withHook } from '@sandlada/document-context';
+
+            const THEME_STORAGE_KEY = 'app-theme';
+            const DEFAULT_THEME_STATE = {
+                contrastLevel: 0,
+                cssStyleMode: 'scheme',
+                errorPaletteArgb: 4293329021,
+                isDark: false,
+                isErrorPaletteEnabled: true,
+                isNeutralPaletteEnabled: true,
+                isNeutralVariantPaletteEnabled: true,
+                isPrimaryPaletteEnabled: true,
+                isSecondaryPaletteEnabled: true,
+                isTertiaryPaletteEnabled: true,
+                neutralPaletteArgb: 4284448117,
+                neutralVariantPaletteArgb: 4285364854,
+                primaryPaletteArgb: 4283007595,
+                secondaryPaletteArgb: 4287133460,
+                sourceColorArgb: 4283073101,
+                specVersion: '2025',
+                tertiaryPaletteArgb: 4289815094,
+                variant: 2,
+            };
+
+            const readStoredThemeState = () => {
+                try {
+                    const raw = localStorage.getItem(THEME_STORAGE_KEY);
+                    if (!raw) return {};
+                    const parsed = JSON.parse(raw);
+                    const data = parsed && typeof parsed === 'object' && 'data' in parsed ? parsed.data : parsed;
+                    return data && typeof data === 'object' ? data : {};
+                } catch {
+                    return {};
+                }
+            };
 
             const themeBlueprint = pipe(
                 createContext({
-                    contrastLevel: 0,
-                    errorPaletteArgb: 4293329021,
-                    isDark: false,
-                    isErrorPaletteEnabled: true,
-                    isNeutralPaletteEnabled: true,
-                    isNeutralVariantPaletteEnabled: true,
-                    isPrimaryPaletteEnabled: true,
-                    isSecondaryPaletteEnabled: true,
-                    isTertiaryPaletteEnabled: true,
-                    neutralPaletteArgb: 4284448117,
-                    neutralVariantPaletteArgb: 4285364854,
-                    primaryPaletteArgb: 4283007595,
-                    secondaryPaletteArgb: 4287133460,
-                    sourceColorArgb: 4283073101,
-                    specVersion: '2025',
-                    tertiaryPaletteArgb: 4289815094,
-                    variant: 2,
+                    ...DEFAULT_THEME_STATE,
+                    ...readStoredThemeState(),
                 }),
                 withBridge({
                     properties: {
@@ -97,13 +131,30 @@ const { font = 'sans', lang = 'zh-Hant', language = 'traditional-chinese', autoG
                         attributeFilter: ['dark'],
                     });
 
-                    return () => observer.disconnect();
+                    const unsubscribeStorage = subscribe((state) => {
+                        try {
+                            localStorage.setItem(THEME_STORAGE_KEY, JSON.stringify(state));
+                        } catch {}
+                    })(session);
+
+                    const handleStorage = (event) => {
+                        if (event.key !== THEME_STORAGE_KEY || !event.newValue) return;
+                        try {
+                            const parsed = JSON.parse(event.newValue);
+                            const data = parsed && typeof parsed === 'object' && 'data' in parsed ? parsed.data : parsed;
+                            if (data && typeof data === 'object') {
+                                update(data)(session);
+                            }
+                        } catch {}
+                    };
+                    window.addEventListener('storage', handleStorage);
+
+                    return () => {
+                        observer.disconnect();
+                        unsubscribeStorage();
+                        window.removeEventListener('storage', handleStorage);
+                    };
                 }),
-                // withStorage({
-                //     adapter: 'localStorage',
-                //     key: 'app-theme',
-                //     hydrationStrategy: 'storageFirst',
-                // }),
             );
 
             window.__themeSession = mount(themeBlueprint)(document.documentElement);
@@ -180,8 +231,10 @@ const { font = 'sans', lang = 'zh-Hant', language = 'traditional-chinese', autoG
                             lightDarkSchemeMap.set(toKebabCase(c.name), [hexFromArgb(c.hct.toInt()).toString(), hexFromArgb(c.hct.toInt()).toString()]);
                         });
                         dark.forEach((c) => {
-                            const lightValue = lightDarkSchemeMap.get(toKebabCase(c.name))[0];
-                            lightDarkSchemeMap.set(toKebabCase(c.name), [lightValue, hexFromArgb(c.hct.toInt()).toString()]);
+                            const key = toKebabCase(c.name);
+                            const lightValue = lightDarkSchemeMap.get(key)?.[0];
+                            if (lightValue === undefined) return;
+                            lightDarkSchemeMap.set(key, [lightValue, hexFromArgb(c.hct.toInt()).toString()]);
                         });
                         return `:root{${[...lightDarkSchemeMap.entries()].reduce((p, [k, v]) => p + `--md-sys-color-${k}: light-dark(${v[0]}, ${v[1]});`, '')}}`;
                     }
@@ -196,9 +249,10 @@ const { font = 'sans', lang = 'zh-Hant', language = 'traditional-chinese', autoG
 
             class MaterialColorService {
                 static createTheme(args) {
-                    const { contrast = 1, palettes = {}, platform = 'phone', sourceColor, specVersion = '2025', variant = 2 } = args;
-                    const lightScheme = this.createTemplateLightScheme(sourceColor, contrast, variant, platform, specVersion, palettes);
-                    const darkScheme = this.createTemplateDarkScheme(sourceColor, contrast, variant, platform, specVersion, palettes);
+                    const { contrast, contrastLevel, palettes = {}, platform = 'phone', sourceColor, specVersion = '2025', variant = 2 } = args;
+                    const resolvedContrast = contrastLevel ?? contrast ?? 0;
+                    const lightScheme = this.createTemplateLightScheme(sourceColor, resolvedContrast, variant, platform, specVersion, palettes);
+                    const darkScheme = this.createTemplateDarkScheme(sourceColor, resolvedContrast, variant, platform, specVersion, palettes);
 
                     const toResult = (scheme) =>
                         scheme.colors.allColors.map((color) => ({
@@ -274,10 +328,13 @@ const { font = 'sans', lang = 'zh-Hant', language = 'traditional-chinese', autoG
                 timer = setTimeout(() => {
                     const config = select((s) => s)(window.__themeSession);
 
+                    const parsedContrast = Number(config.contrastLevel);
+                    const parsedVariant = Number.parseInt(config.variant, 10);
+
                     const theme = MaterialColorService.createTheme({
                         sourceColor: Hct.fromInt(config.sourceColorArgb),
-                        contrast: parseInt(config.contrastLevel),
-                        variant: parseInt(config.variant),
+                        contrastLevel: Number.isNaN(parsedContrast) ? 0 : parsedContrast,
+                        variant: Number.isNaN(parsedVariant) ? 2 : parsedVariant,
                         specVersion: config.specVersion,
                         palettes: {
                             // primaryPalette: config.isPrimaryPaletteEnabled ? TonalPalette.fromInt(config.primaryPaletteArgb) : undefined,
@@ -309,8 +366,6 @@ const { font = 'sans', lang = 'zh-Hant', language = 'traditional-chinese', autoG
                     const allCss = (`:root{${keyColors}}` + tokensCSS + palettesCSS).replaceAll('--md', '\n    --md').replaceAll('neutralVariant', 'neutral-variant').replaceAll(':root{', '\n:root{').replaceAll('}', '\n}\n');
 
                     ThemeController.updateTheme(allCss);
-
-                    console.log('Theme updated.', config.sourceColorArgb);
 
                     if (timer !== null) {
                         clearTimeout(timer);

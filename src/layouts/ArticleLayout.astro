@@ -122,9 +122,9 @@ const jsonLd = buildArticleJsonLd(entry, WebsiteCover.src);
     const updateTheme = (image) =>
         sourceColorFromImage(image).then((sourceColor) => {
             const sourceColorHct = Hct.fromInt(sourceColor);
-            const primaryPalette = TonalPalette.fromHueAndChroma(sourceColorHct.hue + (20 % 360), Math.max(50, sourceColorHct.chroma - 10));
-            const secondaryPalette = TonalPalette.fromHueAndChroma(sourceColorHct.hue + (30 % 360), Math.max(50, sourceColorHct.chroma - 20));
-            const tertiaryPalette = TonalPalette.fromHueAndChroma(sourceColorHct.hue + (40 % 360), Math.max(50, sourceColorHct.chroma - 30));
+            const primaryPalette = TonalPalette.fromHueAndChroma((sourceColorHct.hue + 20) % 360, Math.max(50, sourceColorHct.chroma - 10));
+            const secondaryPalette = TonalPalette.fromHueAndChroma((sourceColorHct.hue + 30) % 360, Math.max(50, sourceColorHct.chroma - 20));
+            const tertiaryPalette = TonalPalette.fromHueAndChroma((sourceColorHct.hue + 40) % 360, Math.max(50, sourceColorHct.chroma - 30));
             const neutralPalette = TonalPalette.fromHueAndChroma(sourceColorHct.hue, 10);
             const neutralVariantPalette = TonalPalette.fromHueAndChroma(sourceColorHct.hue, 5);
             const errorPalette = TonalPalette.fromHueAndChroma(25, 100);
@@ -194,11 +194,12 @@ const jsonLd = buildArticleJsonLd(entry, WebsiteCover.src);
 <script>
     document.addEventListener('astro:page-load', () => {
         const article = document.querySelector(`#article-wrapper`);
-        const tables = document.querySelectorAll(`table`);
 
         if (!article) {
             return;
         }
+
+        const tables = article.querySelectorAll(`table`);
 
         const authorsContainer = document.getElementById('article-authors');
         const firstHeading = article.querySelector('h1');
