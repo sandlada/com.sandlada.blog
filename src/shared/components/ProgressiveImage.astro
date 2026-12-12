@@ -1,0 +1,123 @@
+---
+import { Image } from 'astro:assets';
+import { getImageLqipDataUri, type ImageMetadataWithFsPath } from '../media/generate-lqip';
+
+type ImageProps = Parameters<typeof Image>[0];
+
+type Props = ImageProps & {
+    lqipWidth?: number;
+    lqipQuality?: number;
+};
+
+const {
+    src,
+    class: className,
+    loading = 'lazy',
+    decoding = 'async',
+    lqipWidth = 24,
+    lqipQuality = 20,
+    ...rest
+} = Astro.props;
+
+const isMetadata = typeof src === 'object' && src !== null && 'src' in src;
+const lqipDataUri = isMetadata
+    ? await getImageLqipDataUri(src as ImageMetadataWithFsPath, {
+          width: lqipWidth,
+          quality: lqipQuality,
+      })
+    : null;
+
+const scopeAttrs: Record<string, any> = {};
+const imageAttrs: Record<string, any> = {};
+for (const [key, value] of Object.entries(rest)) {
+    if (key.startsWith('data-astro-cid')) {
+        scopeAttrs[key] = value;
+    } else {
+        imageAttrs[key] = value;
+    }
+}
+---
+
+<div
+    class:list={['progressive-image', { 'has-lqip': Boolean(lqipDataUri) }, className]}
+    style={lqipDataUri ? `--lqip-image: url("${lqipDataUri}");` : undefined}
+    {...scopeAttrs}
+>
+    <Image
+        {...(imageAttrs as any)}
+        src={src as any}
+        loading={loading}
+        decoding={decoding}
+        class="progressive-image-img"
+        onload="this.dataset.loaded = 'true'"
+    />
+</div>
+
+<script>
+    declare global {
+        interface Window {
+            __progressiveImageSyncBound?: boolean;
+        }
+    }
+
+    const syncLoadedImages = () => {
+        const images = document.querySelectorAll<HTMLImageElement>('img.progressive-image-img');
+        for (const img of images) {
+            if (img.complete && img.naturalWidth > 0) {
+                img.dataset.loaded = 'true';
+            }
+        }
+    };
+
+    if (!window.__progressiveImageSyncBound) {
+        window.__progressiveImageSyncBound = true;
+        document.addEventListener('astro:page-load', syncLoadedImages);
+    }
+
+    syncLoadedImages();
+</script>
+
+<style>
+    .progressive-image {
+        position: relative;
+        isolation: isolate;
+        overflow: hidden;
+        background-color: var(--md-sys-color-surface-container-low, transparent);
+    }
+
+    .progressive-image.has-lqip::before {
+        content: '';
+        position: absolute;
+        inset: 0;
+        z-index: -1;
+        background-image: var(--lqip-image);
+        background-size: cover;
+        background-position: center;
+        background-repeat: no-repeat;
+        filter: blur(16px);
+        transform: scale(1.1);
+        pointer-events: none;
+    }
+
+    .progressive-image-img {
+        position: relative;
+        z-index: 0;
+        width: 100%;
+        height: 100%;
+        display: block;
+        object-fit: cover;
+        object-position: center;
+        opacity: 0;
+        transition: opacity 240ms ease-out;
+    }
+
+    .progressive-image-img[data-loaded='true'] {
+        opacity: 1;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        .progressive-image-img {
+            transition: none;
+        }
+    }
+</style>

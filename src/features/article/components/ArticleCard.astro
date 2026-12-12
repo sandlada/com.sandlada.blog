@@ -1,5 +1,5 @@
 ---
-import { Image } from 'astro:assets'
+import ProgressiveImage from '../../../shared/components/ProgressiveImage.astro'
 import type { CollectionEntry } from 'astro:content'
 
 interface Props {
@@ -12,7 +12,18 @@ const { article } = Astro.props
 
 <a class="article-show-item lg-vertical col-span-1" tabindex="0" target="_self" href={`/article/${article.data.id}/`}>
     {
-        article.data.cover.image && <Image src={article.data.cover.image} alt={article.data.cover.alt} class="cover-image" width={1280} height={640}></Image>
+        article.data.cover.image && (
+            <ProgressiveImage
+                src={article.data.cover.image}
+                alt={article.data.cover.alt ?? ''}
+                class="cover-image"
+                width={1280}
+                height={640}
+                widths={[240, 480, 800]}
+                sizes="(max-width: 1024px) 96px, 33vw"
+                loading="lazy"
+            />
+        )
     }
     <h3 class="title title-small md:title-medium line-clamp-2">{ article.data.meta.title }</h3>
     <p class="description body-small md:body-medium line-clamp-2">{ article.data.meta.description }</p>
