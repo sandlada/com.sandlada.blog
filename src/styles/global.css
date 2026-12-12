@@ -23,7 +23,8 @@
     }
 
     mdc-basic-dialog:not(:defined),
-    mdc-menu:not(:defined) {
+    mdc-menu:not(:defined),
+    mdc-popover:not(:defined) > :not([slot="trigger"]) {
         display: none;
     }
 

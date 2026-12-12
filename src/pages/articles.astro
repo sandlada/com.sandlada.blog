@@ -93,20 +93,49 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
                 const author = document.createElement('p');
                 author.textContent = article.authors.join(', ');
                 author.classList.add('author');
-                const tags = article.keywords
-                    .map((key) => ({
-                        key: key,
-                        element: document.createElement('span'),
-                    }))
-                    .map((e) => {
-                        e.element.textContent = e.key;
-                        return e.element;
-                    })
-                    .reduce((p, c) => {
-                        p.appendChild(c);
-                        return p;
-                    }, document.createElement('div'));
+                const MAX_VISIBLE_TAGS = 5;
+                const tags = document.createElement('div');
                 tags.classList.add('tags');
+                const hasOverflowTags = article.keywords.length > MAX_VISIBLE_TAGS;
+                const visibleTags = hasOverflowTags ? article.keywords.slice(0, MAX_VISIBLE_TAGS - 1) : article.keywords;
+
+                visibleTags.forEach((key) => {
+                    const tag = document.createElement('span');
+                    tag.textContent = key;
+                    tags.appendChild(tag);
+                });
+
+                if (hasOverflowTags) {
+                    const popover = document.createElement('mdc-popover');
+                    popover.classList.add('tags-popover');
+                    popover.setAttribute('placement', 'top');
+                    popover.setAttribute('arrow', '');
+                    popover.setAttribute('label', 'All tags');
+                    popover.addEventListener('click', (event) => {
+                        event.preventDefault();
+                        event.stopPropagation();
+                    });
+
+                    const trigger = document.createElement('button');
+                    trigger.type = 'button';
+                    trigger.slot = 'trigger';
+                    trigger.classList.add('tags-more-trigger');
+                    trigger.textContent = '+';
+                    trigger.setAttribute('aria-label', `Show all ${article.keywords.length} tags`);
+                    trigger.title = `Show all ${article.keywords.length} tags`;
+
+                    const list = document.createElement('div');
+                    list.classList.add('tags-popover-list');
+                    article.keywords.forEach((key) => {
+                        const tag = document.createElement('span');
+                        tag.textContent = key;
+                        list.appendChild(tag);
+                    });
+
+                    popover.appendChild(trigger);
+                    popover.appendChild(list);
+                    tags.appendChild(popover);
+                }
 
                 container.appendChild(title);
                 container.appendChild(desc);
@@ -280,15 +309,60 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
             margin-block-end: 16px;
             display: flex;
             flex-wrap: wrap;
+            align-items: center;
             gap: 4px;
             & > span {
                 padding-inline: 4px;
                 padding-block: 4px;
                 border-radius: 4px;
-                color: var(--md-sys-color-on-surface);
+                color: var(--md-sys-color-on-surface-variant);
                 background: var(--md-sys-color-surface);
             }
+            & > .tags-popover {
+                display: inline-flex;
+                &[open] {
+                    z-index: 1;
+                }
+            }
+            & .tags-more-trigger {
+                padding-inline: 8px;
+                padding-block: 4px;
+                border-radius: 4px;
+                border: none;
+                font: inherit;
+                line-height: inherit;
+                color: var(--md-sys-color-on-surface-variant);
+                background: var(--md-sys-color-surface);
+                cursor: pointer;
+                display: inline-flex;
+                align-items: center;
+                justify-content: center;
+                transition: background 150ms, color 150ms;
+                &:hover,
+                &:focus-visible {
+                    outline: none;
+                    background: var(--md-sys-color-primary-container);
+                    color: var(--md-sys-color-on-primary-container);
+                }
+            }
+            & .tags-popover-list {
+                display: flex;
+                flex-wrap: wrap;
+                gap: 4px;
+                max-width: 280px;
+                & > span {
+                    padding-inline: 4px;
+                    padding-block: 4px;
+                    border-radius: 4px;
+                    color: var(--md-sys-color-on-surface-variant);
+                    background: var(--md-sys-color-surface-container);
+                }
+            }
             color: var(--md-sys-color-on-surface-variant);
+        }
+
+        &:has(.tags-popover[open]) {
+            z-index: 1;
         }
 
         &:hover,
