@@ -10,7 +10,16 @@ const props = Astro.props;
 
 <style>
     .search-bar {
+        display: block;
         width: 100%;
         margin-block: 24px;
+        margin-left: auto;
+        margin-right: auto;
+
+        transition-property: width;
+        transition-duration: 200ms;
+    }
+    .search-bar.elevated {
+        width: calc(100% - 48px);
     }
 </style>

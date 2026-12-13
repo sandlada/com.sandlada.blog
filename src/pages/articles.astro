@@ -2,13 +2,9 @@
 import PageMeta from '@sandlada/astro-page-meta';
 import BlogIcon from '../../public/blog-icon.svg';
 import WebsiteCover from '../../public/website-cover.png';
-import NavigationBar from '../features/navigation/components/NavigationBar.astro';
-import NavigationRail from '../features/navigation/components/NavigationRail.astro';
-import PageFooter from '../features/site-chrome/components/PageFooter.astro';
-import PageHeader from '../features/site-chrome/components/PageHeader.astro';
 import SearchBar from '../features/site-chrome/components/SearchBar.astro';
-import NavigationablePageLayout from '../layouts/NavigationablePageLayout.astro';
 import RootHTMLLayout from '../layouts/RootHTMLLayout.astro';
+import StandardPageLayout from '../layouts/StandardPageLayout.astro';
 import { getAllArticles } from '../features/article/data/get-all-articles';
 import { filterVisibleArticles } from '../features/article/model/filter-visible-articles';
 
@@ -18,10 +14,7 @@ const articles = filterVisibleArticles(await getAllArticles()).map((article) => 
     description: article.data.meta.description,
     keywords: article.data.meta.keywords,
     authors: article.data.meta.authors,
-    publishedAt:
-        article.data.meta.publishedAt instanceof Date
-            ? article.data.meta.publishedAt.toISOString()
-            : String(article.data.meta.publishedAt),
+    publishedAt: article.data.meta.publishedAt instanceof Date ? article.data.meta.publishedAt.toISOString() : String(article.data.meta.publishedAt),
 }));
 
 const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
@@ -46,16 +39,11 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
         imageAlt="A website icon with the word Blog written in the center."
     />
 
-    <NavigationablePageLayout slot="body">
-        <NavigationBar slot="navigation-bar" />
-        <NavigationRail slot="navigation-rail" />
-        <div slot="content">
-            <PageHeader />
-            <SearchBar id="search-bar" />
-            <div id="search-view"></div>
-            <PageFooter />
-        </div>
-    </NavigationablePageLayout>
+    <StandardPageLayout slot="body">
+        <div id="search-bar-anchor" aria-hidden="true"></div>
+        <SearchBar id="search-bar" />
+        <div id="search-view"></div>
+    </StandardPageLayout>
 
     <!-- Render Articles -->
     <script is:inline define:vars={{ articles }} slot="after-body">
@@ -161,6 +149,10 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
 
         const initArticlesPage = () => {
             /**
+             * @type {HTMLElement | null}
+             */
+            const anchor = document.querySelector('#search-bar-anchor');
+            /**
              * @type {HTMLInputElement | null}
              */
             const bar = document.querySelector(`#search-bar`);
@@ -175,6 +167,22 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
 
             if (bar.dataset.bound !== 'true') {
                 bar.dataset.bound = 'true';
+
+                window.__searchBarAnchorObserver?.disconnect();
+                if (anchor) {
+                    const anchorObserver = new IntersectionObserver(
+                        ([entry]) => {
+                            if (!entry) {
+                                return;
+                            }
+                            const isOutOfViewAbove = !entry.isIntersecting && entry.boundingClientRect.top < 0;
+                            bar.classList.toggle('elevated', isOutOfViewAbove);
+                        },
+                        { threshold: 0 },
+                    );
+                    anchorObserver.observe(anchor);
+                    window.__searchBarAnchorObserver = anchorObserver;
+                }
 
                 let pass = true;
                 bar.addEventListener('input', (e) => {
@@ -193,12 +201,13 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
                     if (value.length === 0) {
                         queriedArticles = articles;
                     } else {
-                        queriedArticles = articles.filter((article) =>
-                            article.title.toLowerCase().includes(value) ||
-                            article.description.toLowerCase().includes(value) ||
-                            article.keywords.join('').toLowerCase().includes(value) ||
-                            article.authors.some((author) => author.toLowerCase().includes(value)) ||
-                            article.publishedAt.toLowerCase().includes(value),
+                        queriedArticles = articles.filter(
+                            (article) =>
+                                article.title.toLowerCase().includes(value) ||
+                                article.description.toLowerCase().includes(value) ||
+                                article.keywords.join('').toLowerCase().includes(value) ||
+                                article.authors.some((author) => author.toLowerCase().includes(value)) ||
+                                article.publishedAt.toLowerCase().includes(value),
                         );
                     }
 
@@ -243,7 +252,7 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
     @reference "tailwindcss";
     @reference "../styles/global.css";
 
-    mdc-search-bar {
+    #search-bar {
         position: sticky;
         top: 24px;
         z-index: 1;
@@ -337,7 +346,9 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
                 display: inline-flex;
                 align-items: center;
                 justify-content: center;
-                transition: background 150ms, color 150ms;
+                transition:
+                    background 150ms,
+                    color 150ms;
                 &:hover,
                 &:focus-visible {
                     outline: none;
