@@ -4,31 +4,40 @@ import ArticleLayout from '../../layouts/ArticleLayout.astro';
 import { getAllArticles } from '../../features/article/data/get-all-articles';
 import { findRelatedArticles } from '../../features/article/model/find-related-articles';
 import { resolveReferences } from '../../features/article/model/resolve-references';
-import type { ArticleEntry } from '../../features/article/model/types';
+import { extractCoverColor } from '../../features/article-page/model/extract-cover-color';
+import type { ArticleEntry, ResolvedReference } from '../../features/article/model/types';
 
-type Props = ArticleEntry;
+interface Props {
+    entry: ArticleEntry;
+    relatedArticles: ArticleEntry[];
+    resolvedReferences: ResolvedReference[];
+    coverSourceColorArgb: number | null;
+}
 
 export async function getStaticPaths() {
     const posts = await getAllArticles();
-    return posts.map((post) => ({
-        params: { id: post.data.id },
-        props: post,
-    }));
+    return Promise.all(
+        posts.map(async (entry) => ({
+            params: { id: entry.data.id },
+            props: {
+                entry,
+                relatedArticles: findRelatedArticles(posts, entry.data.id),
+                resolvedReferences: resolveReferences(posts, entry.data.references),
+                coverSourceColorArgb: await extractCoverColor(entry.data.cover.image),
+            },
+        })),
+    );
 }
 
-const {
-    data: { id, references },
-} = Astro.props;
-const allArticles = await getAllArticles();
-const relatedArticles = findRelatedArticles(allArticles, id);
-const resolvedReferences = resolveReferences(allArticles, references);
-const { Content, headings } = await render(Astro.props);
+const { entry, relatedArticles, resolvedReferences, coverSourceColorArgb } = Astro.props;
+const { Content, headings } = await render(entry);
 ---
 
 <ArticleLayout
-    entry={Astro.props}
+    {entry}
     {Content}
     {headings}
     {relatedArticles}
     {resolvedReferences}
+    {coverSourceColorArgb}
 />

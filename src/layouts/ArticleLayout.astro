@@ -21,6 +21,8 @@ import { mapArticleLanguage } from '../features/article-page/model/map-article-l
 import { mapOgLocale } from '../features/article-page/model/map-og-locale';
 import { buildArticleJsonLd } from '../features/article-page/model/build-article-json-ld';
 import WavyDivider from '@/shared/components/WavyDivider.astro';
+import TableWrapper from '../shared/markdown/TableWrapper.astro';
+import HtmlSerifFontController from '../shared/components/font/HtmlSerifFontController.astro';
 
 interface Props {
     entry: ArticleEntry;
@@ -28,9 +30,10 @@ interface Props {
     headings: MarkdownHeading[];
     relatedArticles: ArticleEntry[];
     resolvedReferences: ResolvedReference[];
+    coverSourceColorArgb?: number | null;
 }
 
-const { entry, Content, headings, relatedArticles, resolvedReferences } = Astro.props;
+const { entry, Content, headings, relatedArticles, resolvedReferences, coverSourceColorArgb = null } = Astro.props;
 
 const {
     data: {
@@ -49,6 +52,7 @@ const jsonLd = buildArticleJsonLd(entry, WebsiteCover.src);
 
 <RootHTMLLayout autoGenerateTheme={false} lang={mapArticleLanguage(language)}>
     <script slot="before-head" type="application/ld+json" set:html={JSON.stringify(jsonLd)} />
+    <HtmlSerifFontController slot="head" />
     <PageMeta
         slot="head"
         title={`${title} - Kai Orion's Blog`}
@@ -84,7 +88,11 @@ const jsonLd = buildArticleJsonLd(entry, WebsiteCover.src);
         <HeadingNavigator headings={headings} />
 
         <div class="article">
-            <article class="article-content" id="article-wrapper">
+            <article
+                class="article-content"
+                id="article-wrapper"
+                data-cover-source-color={coverSourceColorArgb !== null ? String(coverSourceColorArgb) : undefined}
+            >
                 <div id="article-authors" class="article-authors">
                     <div class="article-authors-info">
                         <mdc-avatar-group stack-order="end-on-top" max="4" hover-expand>
@@ -96,8 +104,22 @@ const jsonLd = buildArticleJsonLd(entry, WebsiteCover.src);
                     </div>
                     {hasOverview && <ArticleOverview overview={overview} />}
                 </div>
-                <Content />
+                <Content components={{ table: TableWrapper }} />
             </article>
+            <script is:inline>
+                (() => {
+                    const placeArticleAuthors = (doc) => {
+                        const article = doc.getElementById('article-wrapper');
+                        const authors = doc.getElementById('article-authors');
+                        const firstHeading = article?.querySelector('h1');
+                        if (authors && firstHeading && firstHeading.nextElementSibling !== authors) {
+                            firstHeading.insertAdjacentElement('afterend', authors);
+                        }
+                    };
+                    window.__placeArticleAuthors = placeArticleAuthors;
+                    placeArticleAuthors(document);
+                })();
+            </script>
             <nav class="article-outline">
                 <ArticleOutline headings={headings} />
             </nav>
@@ -112,65 +134,109 @@ const jsonLd = buildArticleJsonLd(entry, WebsiteCover.src);
     </ArticlePage>
 </RootHTMLLayout>
 
+<script>
+    import '@sandlada/mdc/components/avatar';
+    import '@sandlada/mdc/components/button';
+    import '@sandlada/mdc/components/menu';
+    import '@sandlada/mdc/components/on-this-page';
+    import '@sandlada/mdc/components/radio-button';
+    import '@sandlada/mdc/components/select';
+
+    declare global {
+        interface Window {
+            __placeArticleAuthors?: (doc: Document) => void;
+            __articleAuthorsPlacementBound?: boolean;
+        }
+    }
+
+    const placeArticleAuthors = (doc: Document) => {
+        const article = doc.getElementById('article-wrapper');
+        const authors = doc.getElementById('article-authors');
+        const firstHeading = article?.querySelector('h1');
+        if (authors && firstHeading && firstHeading.nextElementSibling !== authors) {
+            firstHeading.insertAdjacentElement('afterend', authors);
+        }
+    };
+
+    window.__placeArticleAuthors = placeArticleAuthors;
+
+    if (!window.__articleAuthorsPlacementBound) {
+        window.__articleAuthorsPlacementBound = true;
+        document.addEventListener('astro:before-swap', (event) => {
+            window.__placeArticleAuthors?.(event.newDocument);
+        });
+        document.addEventListener('astro:page-load', () => {
+            window.__placeArticleAuthors?.(document);
+        });
+    }
+
+    placeArticleAuthors(document);
+</script>
+
 <script type="module" is:inline>
     import { Hct, TonalPalette, sourceColorFromImage } from '@material/material-color-utilities';
     import { select } from '@sandlada/document-context';
 
-    const updateTheme = (image) =>
-        sourceColorFromImage(image).then((sourceColor) => {
-            const sourceColorHct = Hct.fromInt(sourceColor);
-            const primaryPalette = TonalPalette.fromHueAndChroma((sourceColorHct.hue + 20) % 360, Math.max(50, sourceColorHct.chroma - 10));
-            const secondaryPalette = TonalPalette.fromHueAndChroma((sourceColorHct.hue + 30) % 360, Math.max(50, sourceColorHct.chroma - 20));
-            const tertiaryPalette = TonalPalette.fromHueAndChroma((sourceColorHct.hue + 40) % 360, Math.max(50, sourceColorHct.chroma - 30));
-            const neutralPalette = TonalPalette.fromHueAndChroma(sourceColorHct.hue, 10);
-            const neutralVariantPalette = TonalPalette.fromHueAndChroma(sourceColorHct.hue, 5);
-            const errorPalette = TonalPalette.fromHueAndChroma(25, 100);
+    const applyThemeFromSourceColor = (sourceColor) => {
+        const sourceColorHct = Hct.fromInt(sourceColor);
+        const primaryPalette = TonalPalette.fromHueAndChroma((sourceColorHct.hue + 20) % 360, Math.max(50, sourceColorHct.chroma - 10));
+        const secondaryPalette = TonalPalette.fromHueAndChroma((sourceColorHct.hue + 30) % 360, Math.max(50, sourceColorHct.chroma - 20));
+        const tertiaryPalette = TonalPalette.fromHueAndChroma((sourceColorHct.hue + 40) % 360, Math.max(50, sourceColorHct.chroma - 30));
+        const neutralPalette = TonalPalette.fromHueAndChroma(sourceColorHct.hue, 10);
+        const neutralVariantPalette = TonalPalette.fromHueAndChroma(sourceColorHct.hue, 5);
+        const errorPalette = TonalPalette.fromHueAndChroma(25, 100);
 
-            const specVersion = select((s) => s.specVersion)(window.__themeSession);
-            const variant = select((s) => s.variant)(window.__themeSession);
-            const contrastLevel = select((s) => s.contrastLevel)(window.__themeSession);
+        const specVersion = select((s) => s.specVersion)(window.__themeSession);
+        const variant = select((s) => s.variant)(window.__themeSession);
+        const contrastLevel = select((s) => s.contrastLevel)(window.__themeSession);
 
-            const theme = document.MaterialColorService.createTheme({
-                sourceColor: sourceColorHct,
-                contrastLevel,
-                variant,
-                specVersion,
-                palettes: {
-                    primaryPalette,
-                    secondaryPalette,
-                    tertiaryPalette,
-                    neutralPalette,
-                    neutralVariantPalette,
-                    errorPalette,
-                },
-            });
-            const tokensCSS = document.ThemeController.fromColorsToCSS({ theme, cssStyleMode: 'scheme' });
-
-            const palettes = Object.entries(theme.palettes).map(([key, palette]) => ({
-                name: key.replace('Palette', ''),
-                palette: document.MaterialPaletteService.createPalette({
-                    palette,
-                    tones: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80, 85, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100],
-                }),
-            }));
-            const palettesCSS = document.ThemeController.fromPalettesToCSS(palettes);
-
-            const allCss = (tokensCSS + palettesCSS).replaceAll('--md', '\n    --md').replaceAll('neutralVariant', 'neutral-variant').replaceAll(':root{', '\n:root{').replaceAll('}', '\n}\n');
-
-            document.ThemeController.updateTheme(allCss);
+        const theme = document.MaterialColorService.createTheme({
+            sourceColor: sourceColorHct,
+            contrastLevel,
+            variant,
+            specVersion,
+            palettes: {
+                primaryPalette,
+                secondaryPalette,
+                tertiaryPalette,
+                neutralPalette,
+                neutralVariantPalette,
+                errorPalette,
+            },
         });
+        const tokensCSS = document.ThemeController.fromColorsToCSS({ theme, cssStyleMode: 'scheme' });
+
+        const allCss = tokensCSS
+            .replaceAll('--md', '\n    --md')
+            .replaceAll('neutralVariant', 'neutral-variant')
+            .replaceAll(':root{', '\n:root{')
+            .replaceAll('}', '\n}\n');
+
+        document.ThemeController.updateTheme(allCss);
+    };
 
     const initArticleCoverTheme = () => {
-        const image = document.querySelector(`#article-cover-image`);
+        const article = document.querySelector('#article-wrapper');
+        const rawSourceColor = article?.getAttribute('data-cover-source-color');
+        if (rawSourceColor !== null && rawSourceColor !== undefined && rawSourceColor !== '') {
+            const parsedSourceColor = Number(rawSourceColor);
+            if (Number.isFinite(parsedSourceColor)) {
+                applyThemeFromSourceColor(parsedSourceColor);
+                return;
+            }
+        }
 
+        const image = document.querySelector('#article-cover-image');
         if (!image) {
             document.dispatchEvent(new Event('theme:generate'));
+            return;
+        }
+
+        const updateFromImage = () => sourceColorFromImage(image).then(applyThemeFromSourceColor);
+        if (image.complete) {
+            updateFromImage();
         } else {
-            if (image.complete) {
-                updateTheme(image);
-            } else {
-                image.addEventListener('load', () => updateTheme(image), { once: true });
-            }
+            image.addEventListener('load', updateFromImage, { once: true });
         }
     };
 
@@ -178,43 +244,13 @@ const jsonLd = buildArticleJsonLd(entry, WebsiteCover.src);
     if (!window.__articleCoverThemePageLoadBound) {
         window.__articleCoverThemePageLoadBound = true;
         document.addEventListener('astro:page-load', () => {
-            if (document.querySelector(`#article-wrapper`)) {
+            if (document.querySelector('#article-wrapper')) {
                 window.__initArticleCoverTheme?.();
             }
         });
     }
 
     initArticleCoverTheme();
-</script>
-
-<!-- Format Table Elements -->
-<script>
-    document.addEventListener('astro:page-load', () => {
-        const article = document.querySelector(`#article-wrapper`);
-
-        if (!article) {
-            return;
-        }
-
-        const tables = article.querySelectorAll(`table`);
-
-        const authorsContainer = document.getElementById('article-authors');
-        const firstHeading = article.querySelector('h1');
-        if (authorsContainer && firstHeading && firstHeading.nextElementSibling !== authorsContainer) {
-            firstHeading.insertAdjacentElement('afterend', authorsContainer);
-        }
-
-        // Wrap table into an div
-        tables.forEach((table) => {
-            if (table.parentElement?.classList.contains('table-wrapper')) {
-                return;
-            }
-            const div = document.createElement('div');
-            div.classList.add('table-wrapper');
-            table.parentElement?.replaceChild(div, table);
-            div.appendChild(table);
-        });
-    });
 </script>
 
 <style is:global>
@@ -351,6 +387,8 @@ const jsonLd = buildArticleJsonLd(entry, WebsiteCover.src);
             max-width: 100%;
             overflow: auto;
             margin-block: 24px;
+            content-visibility: auto;
+            contain-intrinsic-size: auto 320px;
 
             width: 100%;
             @media (min-width: 840px) {
@@ -418,6 +456,8 @@ const jsonLd = buildArticleJsonLd(entry, WebsiteCover.src);
             padding-inline: 24px;
             padding-block: 24px;
             margin-block: 24px;
+            content-visibility: auto;
+            contain-intrinsic-size: auto 320px;
         }
         .katex-display {
             max-width: 100%;

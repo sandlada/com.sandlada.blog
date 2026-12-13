@@ -29,119 +29,179 @@ const { headings } = Astro.props;
     </mdc-select>
 
     <script is:inline>
-        const initHeadingNavigator = async () => {
+        const initHeadingNavigator = () => {
+            window.__cleanupHeadingNavigator?.();
+            window.__cleanupHeadingNavigator = undefined;
+
             /** @type {any} */
-            const selectEl = document.getElementById('mobile-heading-select')
-            if (!selectEl || selectEl.dataset.bound === 'true') return
-            selectEl.dataset.bound = 'true'
+            const selectEl = document.getElementById('mobile-heading-select');
+            if (!selectEl) return;
 
-            const nav = selectEl.closest('.heading-navigator')
-            if (!nav) return
+            const nav = selectEl.closest('.heading-navigator');
+            if (!nav) return;
 
-            window.__headingNavObservers?.forEach((obs) => obs.disconnect())
-            window.__headingNavObservers = []
+            const mediaQuery = window.matchMedia('(max-width: 839px)');
+            /** @type {IntersectionObserver[]} */
+            let activeObservers = [];
+            /** @type {(() => void) | null} */
+            let pendingDomContentLoadedHandler = null;
+            let activationToken = 0;
 
-            const sentinel = document.getElementById('hn-sentinel')
-            if (sentinel) {
-                const sentinelObserver = new IntersectionObserver(([entry]) => {
-                    if (!entry) return
-                    nav.classList.toggle('hn-sticky', !entry.isIntersecting)
-                }, { threshold: 0 })
-                sentinelObserver.observe(sentinel)
-                window.__headingNavObservers.push(sentinelObserver)
-            }
-
-            await Promise.all([
-                customElements.whenDefined('mdc-select'),
-                customElements.whenDefined('mdc-select-option'),
-            ])
-
-            const options = [...selectEl.querySelectorAll('mdc-select-option')]
-            let currentActiveSlug = ''
-
-            const updateActive = () => {
-                if (currentActiveSlug) {
-                    selectEl.value = `#${currentActiveSlug}`
-                } else {
-                    selectEl.selectedIndex = -1
-                    selectEl.value = ''
+            const deactivate = () => {
+                activationToken += 1;
+                activeObservers.forEach((obs) => obs.disconnect());
+                activeObservers = [];
+                if (pendingDomContentLoadedHandler) {
+                    document.removeEventListener('DOMContentLoaded', pendingDomContentLoadedHandler);
+                    pendingDomContentLoadedHandler = null;
                 }
-            }
+                nav.classList.remove('hn-sticky');
+            };
 
-            selectEl.addEventListener('change', () => {
-                const targetAnchor = selectEl.value
-                if (!targetAnchor) return
-                const targetElement = document.getElementById(targetAnchor.replace(/^#/, ''))
-                if (!targetElement) return
-                targetElement.scrollIntoView({
-                    behavior: 'smooth',
-                    block: 'start',
-                    inline: 'nearest',
-                })
-            })
+            const activate = async () => {
+                deactivate();
+                if (!mediaQuery.matches) return;
 
-            const slugs = options.map(opt => opt.getAttribute('value')).filter(Boolean)
+                const token = activationToken;
 
-            const setupObserver = () => {
-                /** @type {HTMLElement[]} */
-                const headingElements = slugs
-                    .map(slug => document.getElementById(slug.replace(/^#/, '')))
-                    .filter(el => el instanceof HTMLElement)
+                const sentinel = document.getElementById('hn-sentinel');
+                if (sentinel) {
+                    const sentinelObserver = new IntersectionObserver(
+                        ([entry]) => {
+                            if (!entry) return;
+                            nav.classList.toggle('hn-sticky', !entry.isIntersecting);
+                        },
+                        { threshold: 0 },
+                    );
+                    sentinelObserver.observe(sentinel);
+                    activeObservers.push(sentinelObserver);
+                }
 
-                if (headingElements.length === 0) return
+                await Promise.all([
+                    customElements.whenDefined('mdc-select'),
+                    customElements.whenDefined('mdc-select-option'),
+                ]);
 
-                const visibleIds = new Set()
-                const observer = new IntersectionObserver((entries) => {
-                    for (const entry of entries) {
-                        if (entry.isIntersecting) {
-                            visibleIds.add(entry.target.id)
-                        } else {
-                            visibleIds.delete(entry.target.id)
-                        }
+                if (token !== activationToken || !mediaQuery.matches || !selectEl.isConnected) {
+                    return;
+                }
+
+                const options = [...selectEl.querySelectorAll('mdc-select-option')];
+                let currentActiveSlug = '';
+
+                const updateActive = () => {
+                    if (currentActiveSlug) {
+                        selectEl.value = `#${currentActiveSlug}`;
+                    } else {
+                        selectEl.selectedIndex = -1;
+                        selectEl.value = '';
+                    }
+                };
+
+                if (selectEl.dataset.changeBound !== 'true') {
+                    selectEl.dataset.changeBound = 'true';
+                    selectEl.addEventListener('change', () => {
+                        const targetAnchor = selectEl.value;
+                        if (!targetAnchor) return;
+                        const targetElement = document.getElementById(targetAnchor.replace(/^#/, ''));
+                        if (!targetElement) return;
+                        targetElement.scrollIntoView({
+                            behavior: 'smooth',
+                            block: 'start',
+                            inline: 'nearest',
+                        });
+                    });
+                }
+
+                const slugs = options.map((opt) => opt.getAttribute('value')).filter(Boolean);
+
+                const setupObserver = () => {
+                    pendingDomContentLoadedHandler = null;
+                    if (token !== activationToken || !mediaQuery.matches || !selectEl.isConnected) {
+                        return;
                     }
 
-                    if (visibleIds.size > 0) {
-                        let topmost = null
-                        let topmostTop = Infinity
-                        for (const id of visibleIds) {
-                            const el = document.getElementById(id)
-                            if (el) {
-                                const rect = el.getBoundingClientRect()
-                                if (rect.top < topmostTop) {
-                                    topmostTop = rect.top
-                                    topmost = id
+                    /** @type {HTMLElement[]} */
+                    const headingElements = slugs
+                        .map((slug) => document.getElementById(slug.replace(/^#/, '')))
+                        .filter((el) => el instanceof HTMLElement);
+
+                    if (headingElements.length === 0) return;
+
+                    const visibleIds = new Set();
+                    const observer = new IntersectionObserver(
+                        (entries) => {
+                            for (const entry of entries) {
+                                if (entry.isIntersecting) {
+                                    visibleIds.add(entry.target.id);
+                                } else {
+                                    visibleIds.delete(entry.target.id);
                                 }
                             }
-                        }
-                        currentActiveSlug = topmost || currentActiveSlug
-                    }
-                    // else: 沒有標題在檢測區時，保留上一個已滾過的錨點
-                    updateActive()
-                }, {
-                    rootMargin: '-80px 0px -75% 0px',
-                    threshold: 0,
-                })
 
-                headingElements.forEach(el => observer.observe(el))
-                window.__headingNavObservers?.push(observer)
+                            if (visibleIds.size > 0) {
+                                let topmost = null;
+                                let topmostTop = Infinity;
+                                for (const id of visibleIds) {
+                                    const el = document.getElementById(id);
+                                    if (el) {
+                                        const rect = el.getBoundingClientRect();
+                                        if (rect.top < topmostTop) {
+                                            topmostTop = rect.top;
+                                            topmost = id;
+                                        }
+                                    }
+                                }
+                                currentActiveSlug = topmost || currentActiveSlug;
+                            }
+                            updateActive();
+                        },
+                        {
+                            rootMargin: '-80px 0px -75% 0px',
+                            threshold: 0,
+                        },
+                    );
+
+                    headingElements.forEach((el) => observer.observe(el));
+                    activeObservers.push(observer);
+                };
+
+                if (document.readyState === 'loading') {
+                    pendingDomContentLoadedHandler = setupObserver;
+                    document.addEventListener('DOMContentLoaded', setupObserver, { once: true });
+                } else {
+                    setupObserver();
+                }
+            };
+
+            const handleMediaChange = (event) => {
+                if (event.matches) {
+                    activate();
+                } else {
+                    deactivate();
+                }
+            };
+
+            mediaQuery.addEventListener('change', handleMediaChange);
+            window.__cleanupHeadingNavigator = () => {
+                deactivate();
+                mediaQuery.removeEventListener('change', handleMediaChange);
+            };
+
+            if (mediaQuery.matches) {
+                activate();
             }
+        };
 
-            if (document.readyState === 'loading') {
-                document.addEventListener('DOMContentLoaded', setupObserver, { once: true })
-            } else {
-                setupObserver()
-            }
-        }
-
-        window.__initHeadingNavigator = initHeadingNavigator
+        window.__initHeadingNavigator = initHeadingNavigator;
         if (!window.__headingNavigatorPageLoadBound) {
-            window.__headingNavigatorPageLoadBound = true
+            window.__headingNavigatorPageLoadBound = true;
             document.addEventListener('astro:page-load', () => {
-                window.__initHeadingNavigator?.()
-            })
+                window.__initHeadingNavigator?.();
+            });
         }
 
-        initHeadingNavigator()
+        initHeadingNavigator();
     </script>
 </nav>
 
