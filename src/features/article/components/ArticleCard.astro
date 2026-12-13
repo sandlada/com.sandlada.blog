@@ -1,45 +1,144 @@
 ---
 import ProgressiveImage from '../../../shared/components/ProgressiveImage.astro';
-import { partitionArticleTags } from '../model/partition-article-tags';
 import type { CollectionEntry } from 'astro:content';
 
 interface Props {
     article: CollectionEntry<'articles'>;
+    variant?: 'horizontal' | 'vertical-lg';
+    className?: string;
+    showTags?: boolean;
+    isLead?: boolean;
+    imageWidths?: number[];
+    imageSizes?: string;
+    imageLoading?: 'eager' | 'lazy';
+    imageFetchPriority?: 'high' | 'low' | 'auto';
 }
 
-const { article } = Astro.props;
-const { visibleTags, hasOverflow, allTags } = partitionArticleTags(article.data.meta.keywords);
+const {
+    article,
+    variant = 'horizontal',
+    className = '',
+    showTags = true,
+    isLead = false,
+    imageWidths = variant === 'vertical-lg' ? [240, 480, 800] : [192, 320, 480],
+    imageSizes = variant === 'vertical-lg'
+        ? '(max-width: 599px) 96px, (max-width: 839px) 128px, 33vw'
+        : '(max-width: 599px) 96px, (max-width: 839px) 128px, 196px',
+    imageLoading = 'lazy',
+    imageFetchPriority,
+} = Astro.props;
+const allTags = showTags ? article.data.meta.keywords : [];
 ---
 
-<a class="article-show-item lg-vertical col-span-1" tabindex="0" target="_self" href={`/article/${article.data.id}/`}>
+<a
+    class:list={['article-show-item col-span-1', { 'lg-vertical': variant === 'vertical-lg', 'no-tags': !showTags }, className]}
+    tabindex="0"
+    target="_self"
+    href={`/article/${article.data.id}/`}
+>
     {article.data.cover.image && (
-        <ProgressiveImage src={article.data.cover.image} alt={article.data.cover.alt ?? ''} class="cover-image" width={1280} height={640} widths={[240, 480, 800]} sizes="(max-width: 1024px) 96px, 33vw" loading="lazy" />
+        <ProgressiveImage
+            src={article.data.cover.image}
+            alt={article.data.cover.alt ?? ''}
+            class="cover-image"
+            width={1280}
+            height={640}
+            widths={imageWidths}
+            sizes={imageSizes}
+            loading={imageLoading}
+            fetchpriority={imageFetchPriority}
+        />
     )}
-    <h3 class="title title-small md:title-medium line-clamp-2">{article.data.meta.title}</h3>
-    <p class="description body-small md:body-medium line-clamp-2">{article.data.meta.description}</p>
-    <p class="author label-small md:label-medium">{article.data.meta.authors.join(', ')}</p>
-    <div class="tags">
-        {visibleTags.map((key) => (
-            <span>{key}</span>
-        ))}
-        {hasOverflow && (
-            <mdc-popover class="tags-popover" placement="top" arrow label="All tags">
-                <button type="button" slot="trigger" class="tags-more-trigger" aria-label={`Show all ${allTags.length} tags`} title={`Show all ${allTags.length} tags`}>
-                    +
-                </button>
-                <div class="tags-popover-list">
-                    {allTags.map((key) => (
-                        <span>{key}</span>
-                    ))}
-                </div>
-            </mdc-popover>
-        )}
-    </div>
+    <h3 class:list={['title title-small md:title-medium line-clamp-2', { 'lg:title-large': isLead }]}>{article.data.meta.title}</h3>
+    <p class:list={['description body-small md:body-medium line-clamp-2', { 'lg:body-large': isLead }]}>{article.data.meta.description}</p>
+    <p class:list={['author label-small md:label-medium', { 'lg:label-large': isLead }]}>{article.data.meta.authors.join(', ')}</p>
+    {showTags && allTags.length > 0 && (
+        <div class="tags" data-clamp-rows="2">
+            {allTags.map((key) => (
+                <span data-tag>{key}</span>
+            ))}
+            {allTags.length > 1 && (
+                <mdc-popover class="tags-popover" placement="top" arrow label="All tags" hidden>
+                    <button type="button" slot="trigger" class="tags-more-trigger" aria-label={`Show all ${allTags.length} tags`} title={`Show all ${allTags.length} tags`}>
+                        +
+                    </button>
+                    <div class="tags-popover-list">
+                        {allTags.map((key) => (
+                            <span>{key}</span>
+                        ))}
+                    </div>
+                </mdc-popover>
+            )}
+        </div>
+    )}
     <mdc-focus-ring></mdc-focus-ring>
 </a>
 
 <script>
-    const bindTagPopovers = () => {
+    import { MAX_VISIBLE_TAG_ROWS, findFirstOverflowRowIndex } from '../model/clamp-tags-to-rows';
+
+    const layoutTagsContainer = (container: HTMLElement) => {
+        if (container.clientWidth === 0) return;
+
+        const maxRows = Number(container.dataset.clampRows) || MAX_VISIBLE_TAG_ROWS;
+        const tags = Array.from(container.querySelectorAll<HTMLElement>(':scope > span[data-tag]'));
+        const more = container.querySelector<HTMLElement>(':scope > .tags-popover');
+
+        if (tags.length === 0) return;
+
+        for (const tag of tags) {
+            tag.hidden = false;
+        }
+        if (more) {
+            more.hidden = true;
+        }
+
+        const overflowIndex = findFirstOverflowRowIndex(
+            tags.map((tag) => tag.offsetTop),
+            maxRows,
+        );
+
+        if (overflowIndex === -1) return;
+
+        for (let i = overflowIndex; i < tags.length; i++) {
+            tags[i].hidden = true;
+        }
+
+        if (!more) return;
+        more.hidden = false;
+
+        let visibleCount = overflowIndex;
+        while (visibleCount > 0) {
+            const visibleTops = tags.slice(0, visibleCount).map((tag) => tag.offsetTop);
+            visibleTops.push(more.offsetTop);
+            if (findFirstOverflowRowIndex(visibleTops, maxRows) === -1) {
+                break;
+            }
+            visibleCount -= 1;
+            tags[visibleCount].hidden = true;
+        }
+    };
+
+    let tagsResizeObserver: ResizeObserver | null = null;
+
+    const initArticleCardTags = () => {
+        tagsResizeObserver?.disconnect();
+        tagsResizeObserver = new ResizeObserver((entries) => {
+            for (const entry of entries) {
+                const container = entry.target as HTMLElement;
+                const width = Math.round(entry.contentRect.width);
+                if (container.dataset.lastWidth === String(width)) continue;
+                container.dataset.lastWidth = String(width);
+                layoutTagsContainer(container);
+            }
+        });
+
+        document.querySelectorAll<HTMLElement>('.article-show-item .tags[data-clamp-rows]').forEach((container) => {
+            container.dataset.lastWidth = String(Math.round(container.clientWidth));
+            layoutTagsContainer(container);
+            tagsResizeObserver?.observe(container);
+        });
+
         document.querySelectorAll<HTMLElement>('.article-show-item .tags-popover').forEach((popover) => {
             if (popover.dataset.bound === 'true') return;
             popover.dataset.bound = 'true';
@@ -50,8 +149,13 @@ const { visibleTags, hasOverflow, allTags } = partitionArticleTags(article.data.
         });
     };
 
-    bindTagPopovers();
-    document.addEventListener('astro:page-load', bindTagPopovers);
+    initArticleCardTags();
+    document.fonts?.ready.then(() => {
+        document.querySelectorAll<HTMLElement>('.article-show-item .tags[data-clamp-rows]').forEach((container) => {
+            layoutTagsContainer(container);
+        });
+    });
+    document.addEventListener('astro:page-load', initArticleCardTags);
 </script>
 
 <style>
@@ -81,22 +185,21 @@ const { visibleTags, hasOverflow, allTags } = partitionArticleTags(article.data.
         }
 
         & > .title {
-            @apply title-small md:title-medium;
             grid-column: 1/2;
             grid-row: 1/2;
+            align-self: start;
             margin-inline-start: 16px;
             margin-block-start: 16px;
             color: var(--md-sys-color-on-surface);
         }
         & > .description {
-            @apply body-small md:body-medium;
             grid-column: 1/2;
             grid-row: 2/3;
+            align-self: start;
             margin-inline-start: 16px;
             color: var(--md-sys-color-on-surface-variant);
         }
         & > .author {
-            @apply label-small md:label-medium;
             grid-column: 1/2;
             grid-row: 3/4;
             margin-inline-start: 16px;
@@ -118,9 +221,15 @@ const { visibleTags, hasOverflow, allTags } = partitionArticleTags(article.data.
                 border-radius: 4px;
                 background: var(--md-sys-color-surface);
                 color: var(--md-sys-color-on-surface-variant);
+                &[hidden] {
+                    display: none;
+                }
             }
             & > .tags-popover {
                 display: inline-flex;
+                &[hidden] {
+                    display: none;
+                }
                 &[open] {
                     z-index: 1;
                 }
@@ -197,6 +306,44 @@ const { visibleTags, hasOverflow, allTags } = partitionArticleTags(article.data.
 
         &:active {
             border-radius: 12px;
+        }
+
+        &.no-tags {
+            & > .author {
+                margin-block-end: 16px;
+            }
+            & > .cover-image {
+                grid-row: 1/4;
+            }
+        }
+    }
+
+    .article-show-item.lg-vertical {
+        @media (min-width: 840px) {
+            grid-template-columns: 1fr;
+            & > .cover-image {
+                border-radius: inherit;
+                grid-column: 1/2;
+                grid-row: 1/2;
+                width: 100%;
+                max-width: unset;
+            }
+            & > .title {
+                grid-column: 1/2;
+                grid-row: 2/3;
+            }
+            & > .description {
+                grid-column: 1/2;
+                grid-row: 3/4;
+            }
+            & > .author {
+                grid-column: 1/2;
+                grid-row: 4/5;
+            }
+            & > .tags {
+                grid-column: 1/2;
+                grid-row: 5/6;
+            }
         }
     }
 </style>
