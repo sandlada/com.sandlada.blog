@@ -8,14 +8,36 @@ import StandardPageLayout from '../layouts/StandardPageLayout.astro';
 import { getAllArticles } from '../features/article/data/get-all-articles';
 import { filterVisibleArticles } from '../features/article/model/filter-visible-articles';
 
-const articles = filterVisibleArticles(await getAllArticles()).map((article) => ({
-    id: article.data.id,
-    title: article.data.meta.title,
-    description: article.data.meta.description,
-    keywords: article.data.meta.keywords,
-    authors: article.data.meta.authors,
-    publishedAt: article.data.meta.publishedAt instanceof Date ? article.data.meta.publishedAt.toISOString() : String(article.data.meta.publishedAt),
-}));
+const MAX_VISIBLE_TAGS = 5;
+
+const articles = filterVisibleArticles(await getAllArticles()).map((article) => {
+    const publishedAt =
+        article.data.meta.publishedAt instanceof Date ? article.data.meta.publishedAt.toISOString() : String(article.data.meta.publishedAt);
+    const keywords = article.data.meta.keywords;
+    const hasOverflowTags = keywords.length > MAX_VISIBLE_TAGS;
+    const visibleTags = hasOverflowTags ? keywords.slice(0, MAX_VISIBLE_TAGS - 1) : keywords;
+    const searchText = [
+        article.data.meta.title,
+        article.data.meta.description,
+        keywords.join(''),
+        keywords.join(' '),
+        ...article.data.meta.authors,
+        publishedAt,
+    ]
+        .join('\n')
+        .toLowerCase();
+
+    return {
+        id: article.data.id,
+        title: article.data.meta.title,
+        description: article.data.meta.description,
+        keywords,
+        visibleTags,
+        hasOverflowTags,
+        authorsText: article.data.meta.authors.join(', '),
+        searchText,
+    };
+});
 
 const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
 ---
@@ -42,217 +64,152 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
     <StandardPageLayout slot="body">
         <div id="search-bar-anchor" aria-hidden="true"></div>
         <SearchBar id="search-bar" />
-        <div id="search-view"></div>
+        <div id="search-view">
+            {articles.map((article) => (
+                <a
+                    href={`/article/${article.id}/`}
+                    class="article-show-item"
+                    tabindex="0"
+                    data-search-text={article.searchText}
+                >
+                    <h3 class="title">{article.title}</h3>
+                    <p class="description">{article.description}</p>
+                    <p class="author">{article.authorsText}</p>
+                    <div class="tags">
+                        {article.visibleTags.map((key) => (
+                            <span>{key}</span>
+                        ))}
+                        {article.hasOverflowTags && (
+                            <mdc-popover class="tags-popover" placement="top" arrow label="All tags">
+                                <button
+                                    type="button"
+                                    slot="trigger"
+                                    class="tags-more-trigger"
+                                    aria-label={`Show all ${article.keywords.length} tags`}
+                                    title={`Show all ${article.keywords.length} tags`}
+                                >
+                                    +
+                                </button>
+                                <div class="tags-popover-list">
+                                    {article.keywords.map((key) => (
+                                        <span>{key}</span>
+                                    ))}
+                                </div>
+                            </mdc-popover>
+                        )}
+                    </div>
+                    <mdc-focus-ring></mdc-focus-ring>
+                </a>
+            ))}
+        </div>
     </StandardPageLayout>
-
-    <!-- Render Articles -->
-    <script is:inline define:vars={{ articles }} slot="after-body">
-        /**
-         * @typedef {{
-         *     id: string
-         *     title: string
-         *     description: string
-         *     keywords: Array<string>
-         *     authors: Array<string>
-         *     publishedAt: string
-         * }} SearchArticleItem
-         */
-
-        /**
-         * @param host {HTMLElement}
-         * @param articles {Array<SearchArticleItem>}
-         */
-        const renderArticles = (host, articles) => {
-            /**
-             * @param article {SearchArticleItem}
-             */
-            const createArticle = (article) => {
-                const container = document.createElement('a');
-                container.href = `/article/${article.id}/`;
-                container.classList.add('article-show-item');
-                container.tabIndex = 0;
-
-                const title = document.createElement('h3');
-                title.textContent = article.title;
-                title.classList.add('title');
-                const desc = document.createElement('p');
-                desc.textContent = article.description;
-                desc.classList.add('description');
-                const author = document.createElement('p');
-                author.textContent = article.authors.join(', ');
-                author.classList.add('author');
-                const MAX_VISIBLE_TAGS = 5;
-                const tags = document.createElement('div');
-                tags.classList.add('tags');
-                const hasOverflowTags = article.keywords.length > MAX_VISIBLE_TAGS;
-                const visibleTags = hasOverflowTags ? article.keywords.slice(0, MAX_VISIBLE_TAGS - 1) : article.keywords;
-
-                visibleTags.forEach((key) => {
-                    const tag = document.createElement('span');
-                    tag.textContent = key;
-                    tags.appendChild(tag);
-                });
-
-                if (hasOverflowTags) {
-                    const popover = document.createElement('mdc-popover');
-                    popover.classList.add('tags-popover');
-                    popover.setAttribute('placement', 'top');
-                    popover.setAttribute('arrow', '');
-                    popover.setAttribute('label', 'All tags');
-                    popover.addEventListener('click', (event) => {
-                        event.preventDefault();
-                        event.stopPropagation();
-                    });
-
-                    const trigger = document.createElement('button');
-                    trigger.type = 'button';
-                    trigger.slot = 'trigger';
-                    trigger.classList.add('tags-more-trigger');
-                    trigger.textContent = '+';
-                    trigger.setAttribute('aria-label', `Show all ${article.keywords.length} tags`);
-                    trigger.title = `Show all ${article.keywords.length} tags`;
-
-                    const list = document.createElement('div');
-                    list.classList.add('tags-popover-list');
-                    article.keywords.forEach((key) => {
-                        const tag = document.createElement('span');
-                        tag.textContent = key;
-                        list.appendChild(tag);
-                    });
-
-                    popover.appendChild(trigger);
-                    popover.appendChild(list);
-                    tags.appendChild(popover);
-                }
-
-                container.appendChild(title);
-                container.appendChild(desc);
-                container.appendChild(author);
-                container.appendChild(tags);
-                container.appendChild(document.createElement('mdc-focus-ring'));
-                return container;
-            };
-
-            articles
-                .map((article) => createArticle(article))
-                .forEach((e) => {
-                    host.append(e);
-                });
-        };
-        /**
-         *
-         * @param view {HTMLElement}
-         */
-        const emptyArticles = (view) => {
-            view.replaceChildren();
-        };
-
-        const initArticlesPage = () => {
-            /**
-             * @type {HTMLElement | null}
-             */
-            const anchor = document.querySelector('#search-bar-anchor');
-            /**
-             * @type {HTMLInputElement | null}
-             */
-            const bar = document.querySelector(`#search-bar`);
-            /**
-             * @type {HTMLElement | null}
-             */
-            const view = document.querySelector(`#search-view`);
-
-            if (!bar || !view) {
-                return;
-            }
-
-            if (bar.dataset.bound !== 'true') {
-                bar.dataset.bound = 'true';
-
-                window.__searchBarAnchorObserver?.disconnect();
-                if (anchor) {
-                    const anchorObserver = new IntersectionObserver(
-                        ([entry]) => {
-                            if (!entry) {
-                                return;
-                            }
-                            const isOutOfViewAbove = !entry.isIntersecting && entry.boundingClientRect.top < 0;
-                            bar.classList.toggle('elevated', isOutOfViewAbove);
-                        },
-                        { threshold: 0 },
-                    );
-                    anchorObserver.observe(anchor);
-                    window.__searchBarAnchorObserver = anchorObserver;
-                }
-
-                let pass = true;
-                bar.addEventListener('input', (e) => {
-                    e.stopPropagation();
-                    e.stopImmediatePropagation();
-
-                    if (!pass) {
-                        return;
-                    }
-
-                    pass = false;
-
-                    const value = (e.detail?.value ?? e.target?.value ?? '').toLowerCase();
-
-                    let queriedArticles;
-                    if (value.length === 0) {
-                        queriedArticles = articles;
-                    } else {
-                        queriedArticles = articles.filter(
-                            (article) =>
-                                article.title.toLowerCase().includes(value) ||
-                                article.description.toLowerCase().includes(value) ||
-                                article.keywords.join('').toLowerCase().includes(value) ||
-                                article.authors.some((author) => author.toLowerCase().includes(value)) ||
-                                article.publishedAt.toLowerCase().includes(value),
-                        );
-                    }
-
-                    view.dispatchEvent(
-                        new CustomEvent('update-search-view', {
-                            bubbles: false,
-                            cancelable: false,
-                            composed: false,
-                            detail: {
-                                articles: queriedArticles,
-                            },
-                        }),
-                    );
-
-                    pass = true;
-                });
-
-                view.addEventListener('update-search-view', (e) => {
-                    emptyArticles(view);
-                    renderArticles(view, e.detail.articles);
-                });
-            }
-
-            if (view.children.length === 0) {
-                renderArticles(view, articles);
-            }
-        };
-
-        window.__initArticlesPage = initArticlesPage;
-        if (!window.__articlesPageLoadBound) {
-            window.__articlesPageLoadBound = true;
-            document.addEventListener('astro:page-load', () => {
-                window.__initArticlesPage?.();
-            });
-        }
-
-        initArticlesPage();
-    </script>
 </RootHTMLLayout>
 
-<style is:global>
+<script>
+    import '@sandlada/mdc/components/search';
+
+    const SEARCH_DEBOUNCE_MS = 100;
+
+    interface IndexedArticleElement {
+        readonly element: HTMLElement;
+        readonly searchText: string;
+    }
+
+    let anchorObserver: IntersectionObserver | null = null;
+    let debounceTimer: number | undefined;
+
+    const cleanupArticlesPage = () => {
+        anchorObserver?.disconnect();
+        anchorObserver = null;
+        if (debounceTimer !== undefined) {
+            window.clearTimeout(debounceTimer);
+            debounceTimer = undefined;
+        }
+    };
+
+    const initArticlesPage = () => {
+        const anchor = document.querySelector<HTMLElement>('#search-bar-anchor');
+        const bar = document.querySelector<HTMLElement>('#search-bar');
+        const view = document.querySelector<HTMLElement>('#search-view');
+
+        if (!bar || !view) {
+            cleanupArticlesPage();
+            return;
+        }
+
+        if (bar.dataset.bound === 'true') {
+            return;
+        }
+
+        cleanupArticlesPage();
+        bar.dataset.bound = 'true';
+
+        if (anchor) {
+            anchorObserver = new IntersectionObserver(
+                ([entry]) => {
+                    if (!entry) {
+                        return;
+                    }
+                    const isOutOfViewAbove = !entry.isIntersecting && entry.boundingClientRect.top < 0;
+                    bar.classList.toggle('elevated', isOutOfViewAbove);
+                },
+                { threshold: 0 },
+            );
+            anchorObserver.observe(anchor);
+        }
+
+        const indexedItems: ReadonlyArray<IndexedArticleElement> = Array.from(
+            view.querySelectorAll<HTMLElement>(':scope > .article-show-item'),
+            (element) => ({
+                element,
+                searchText: element.dataset.searchText ?? '',
+            }),
+        );
+
+        const applyFilter = (rawQuery: string) => {
+            const query = rawQuery.trim().toLowerCase();
+            for (const item of indexedItems) {
+                item.element.hidden = query.length > 0 && !item.searchText.includes(query);
+            }
+        };
+
+        bar.addEventListener('input', (event) => {
+            event.stopPropagation();
+            event.stopImmediatePropagation();
+
+            const inputEvent = event as unknown as {
+                detail?: { value?: string };
+                target?: { value?: string } | null;
+            };
+            const rawValue = inputEvent.detail?.value ?? inputEvent.target?.value ?? '';
+
+            if (debounceTimer !== undefined) {
+                window.clearTimeout(debounceTimer);
+            }
+            debounceTimer = window.setTimeout(() => {
+                debounceTimer = undefined;
+                applyFilter(rawValue);
+            }, SEARCH_DEBOUNCE_MS);
+        });
+
+        view.addEventListener('click', (event) => {
+            const target = event.target as Element | null;
+            if (target?.closest('.tags-popover')) {
+                event.preventDefault();
+                event.stopPropagation();
+            }
+        });
+    };
+
+    document.addEventListener('astro:page-load', initArticlesPage);
+    initArticlesPage();
+</script>
+
+<style>
     @reference "tailwindcss";
     @reference "../styles/global.css";
 
-    #search-bar {
+    :global(#search-bar) {
         position: sticky;
         top: 24px;
         z-index: 1;
@@ -279,9 +236,15 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
         padding: 4px;
         text-decoration-line: none;
         -webkit-tap-highlight-color: transparent;
+        content-visibility: auto;
+        contain-intrinsic-size: auto 180px;
 
         transition-property: background, color, border-radius;
         transition-duration: 150ms;
+
+        &[hidden] {
+            display: none;
+        }
 
         & > :is(.title, .description, .author) {
             margin: 0;
