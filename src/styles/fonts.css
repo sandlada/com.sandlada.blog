@@ -1,0 +1,18 @@
+:root {
+    --font-stack-sans: 'Noto Sans Variable', 'Noto Sans TC Variable', 'Noto Sans SC Variable', sans-serif;
+    --font-stack-serif: 'Noto Serif Variable', 'Noto Serif TC Variable', 'Noto Serif SC Variable', serif;
+    --font-stack-mono: 'Google Sans Code Variable', 'Noto Sans TC Variable', 'Noto Sans SC Variable', monospace;
+}
+
+:root,
+:root[data-font-style='sans'] {
+    font-family: var(--font-stack-sans);
+    --md-ref-typeface-brand: var(--font-stack-sans);
+    --md-ref-typeface-plain: var(--font-stack-sans);
+}
+
+:root[data-font-style='serif'] {
+    font-family: var(--font-stack-serif);
+    --md-ref-typeface-brand: var(--font-stack-serif);
+    --md-ref-typeface-plain: var(--font-stack-serif);
+}

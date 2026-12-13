@@ -7,6 +7,7 @@
 @import "@sandlada/material-design-css/shape/tw.css";
 @import "@sandlada/material-design-css/space/tw.css";
 @import "@sandlada/material-design-css/typography/tw.css";
+@import "./fonts.css";
 
 @layer base {
     :root {

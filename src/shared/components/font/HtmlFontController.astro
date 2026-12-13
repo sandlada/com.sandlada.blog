@@ -1,15 +1,43 @@
 ---
-import NotoSans from './NotoSans.astro'
-import NotoSansSC from './NotoSansSC.astro'
-import NotoSansTC from './NotoSansTC.astro'
+import '@fontsource-variable/noto-sans'
+import '@fontsource-variable/noto-sans-tc'
+import notoSansWoff2 from '@fontsource-variable/noto-sans/files/noto-sans-latin-wght-normal.woff2'
+import HtmlSansScFont from './HtmlSansScFont.astro'
 
 interface Props {
-    language: 'english' | 'traditional-chinese' | 'simplified-chinese'
+    preferSimplified?: boolean
 }
 
-const { language } = Astro.props
+const { preferSimplified = false } = Astro.props
 ---
 
-{language === 'english' && <NotoSans />}
-{language === 'simplified-chinese' && <NotoSansSC />}
-{language === 'traditional-chinese' && <NotoSansTC />}
+<link rel="preload" href={notoSansWoff2} as="font" type="font/woff2" crossorigin />
+{preferSimplified && <HtmlSansScFont />}
+
+<script>
+    import { loadSansScFonts } from '../../lib/font-loaders'
+
+    const w = window as unknown as { __sansScIdleScheduled?: boolean }
+
+    const scheduleIdleSansSc = () => {
+        if (w.__sansScIdleScheduled) {
+            return
+        }
+        if (document.documentElement.dataset.preferSimplified === 'true') {
+            return
+        }
+        w.__sansScIdleScheduled = true
+
+        const trigger = () => {
+            void loadSansScFonts()
+        }
+
+        if ('requestIdleCallback' in window) {
+            window.requestIdleCallback(trigger, { timeout: 2000 })
+        } else {
+            setTimeout(trigger, 1500)
+        }
+    }
+
+    scheduleIdleSansSc()
+</script>
