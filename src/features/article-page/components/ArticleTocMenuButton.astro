@@ -47,16 +47,40 @@ const { headings } = Astro.props;
 
         menu.dataset.bound = 'true';
 
+        let pendingScrollHref: string | null = null;
+
         menu.addEventListener('opened', () => {
+            pendingScrollHref = null;
             trigger.setAttribute('aria-expanded', 'true');
         });
 
         menu.addEventListener('closed', () => {
             trigger.setAttribute('aria-expanded', 'false');
+
+            if (!pendingScrollHref) return;
+            const href = pendingScrollHref;
+            pendingScrollHref = null;
+
+            const heading = document.getElementById(href.slice(1));
+            if (heading) {
+                history.replaceState(null, '', href);
+                heading.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }
         });
 
-        menu.addEventListener('select', () => {
-            void menu.hide();
+        menu.addEventListener('click', (event) => {
+            const target = event.target as HTMLElement | null;
+            if (target?.closest('mdc-menu-item[href^="#"]')) {
+                event.preventDefault();
+            }
+        });
+
+        menu.addEventListener('select', (event) => {
+            const customEvent = event as CustomEvent<{ item?: HTMLElement }>;
+            const href = customEvent.detail?.item?.getAttribute('href');
+            if (href?.startsWith('#')) {
+                pendingScrollHref = href;
+            }
         });
     };
 
