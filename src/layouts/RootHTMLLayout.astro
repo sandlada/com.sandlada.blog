@@ -5,21 +5,29 @@ import '../styles/global.css';
 
 interface Props {
     lang: 'zh-Hans' | 'zh-Hant' | 'en-US' | 'en-GB' | 'zh-TW' | 'zh-CN' | ({} & string);
-    language?: 'simplified-chinese' | 'traditional-chinese' | 'english';
     font?: 'sans' | 'serif' | ({} & string);
     autoGenerateTheme?: boolean;
+    allowSerif?: boolean;
 }
 
 const {
     font = 'sans',
     lang = 'zh-Hant',
-    language = 'traditional-chinese',
     autoGenerateTheme = true,
+    allowSerif = false,
 } = Astro.props;
+
+const SIMPLIFIED_CHINESE_LANGS = new Set(['zh-Hans', 'zh_Hans', 'zh-CN', 'zh_CN', 'simplified-chinese']);
+const isSimplified = SIMPLIFIED_CHINESE_LANGS.has(lang);
 ---
 
 <!doctype html>
-<html lang={lang} data-font-style={font}>
+<html
+    lang={lang}
+    data-font-style={font}
+    data-allow-serif={allowSerif ? 'true' : undefined}
+    data-prefer-simplified={isSimplified ? 'true' : undefined}
+>
     <head>
         <style is:inline>
             :root:not([dark]) {
@@ -97,6 +105,9 @@ const {
                             styleEl.textContent = cached.css;
                         }
                     }
+                }
+                if (document.documentElement.hasAttribute('data-allow-serif') && localStorage.getItem('article-font-style') === 'serif') {
+                    document.documentElement.setAttribute('data-font-style', 'serif');
                 }
             } catch {}
         </script>
@@ -212,26 +223,6 @@ const {
             );
 
             window.__themeSession = mount(themeBlueprint)(document.documentElement);
-        </script>
-
-        <!-- Font changer. -->
-        <script type="module" is:inline>
-            /**
-             * @param e {HTMLElementEventMap['font:attribute-change']['detail']['font'] | Font}
-             */
-            const setAttributeToDocumentElement = (font) => {
-                document.documentElement.setAttribute('data-font-style', font);
-            };
-
-            /**
-             * @param e {HTMLElementEventMap['font:attribute-change']}
-             */
-            const handleAttributeChange = (e) => {
-                const font = e.detail.font;
-                setAttributeToDocumentElement(font);
-            };
-
-            document.documentElement.addEventListener('font:attribute-change', handleAttributeChange);
         </script>
 
         <!-- Material Theme Generator autoGenerateTheme is true. -->
@@ -440,7 +431,7 @@ const {
             document.dispatchEvent(new Event('theme:generate'));
         </script>}
 
-        <HtmlFontController language={language} />
+        <HtmlFontController preferSimplified={isSimplified} />
 
         <meta lang={lang} />
         <meta name="language" content={lang} />
@@ -475,6 +466,20 @@ const {
     import '@sandlada/mdc/components/ripple';
     import { prefetch } from 'astro:prefetch';
     import { navigate } from 'astro:transitions/client';
+    import { loadSerifFonts, readStoredArticleFont } from '../shared/lib/font-loaders';
+
+    const handleFontAttributeChange = (event: Event) => {
+        const customEvent = event as CustomEvent<{ font?: string }>;
+        const font = customEvent.detail?.font;
+        if (font === 'serif' && document.documentElement.hasAttribute('data-allow-serif')) {
+            void loadSerifFonts();
+            document.documentElement.setAttribute('data-font-style', 'serif');
+            return;
+        }
+        document.documentElement.setAttribute('data-font-style', 'sans');
+    };
+
+    document.documentElement.addEventListener('font:attribute-change', handleFontAttributeChange);
 
     const OVERLAY_SHOW_DELAY_MS = 100;
     const OVERLAY_ENTER_DURATION_MS = 200;
@@ -548,9 +553,15 @@ const {
             event.newDocument.documentElement.removeAttribute('dark');
         }
 
-        const currentFont = document.documentElement.getAttribute('data-font-style');
-        if (currentFont) {
-            event.newDocument.documentElement.setAttribute('data-font-style', currentFont);
+        const nextAllowsSerif = event.newDocument.documentElement.hasAttribute('data-allow-serif');
+        if (nextAllowsSerif) {
+            const storedFont = readStoredArticleFont();
+            event.newDocument.documentElement.setAttribute('data-font-style', storedFont);
+            if (storedFont === 'serif') {
+                void loadSerifFonts();
+            }
+        } else {
+            event.newDocument.documentElement.setAttribute('data-font-style', 'sans');
         }
 
         const currentOverlay = getLoadingOverlay();
