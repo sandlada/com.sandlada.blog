@@ -43,11 +43,47 @@ import { THEME_VARIANTS } from '../model/theme-variants';
     import { Hct, TonalPalette, hexFromArgb } from '@material/material-color-utilities';
     import { select, update } from '@sandlada/document-context';
 
+    const HUE_STOPS = Array.from({ length: 25 }, (_, i) => i * 15);
+    const CHROMA_STOPS = Array.from({ length: 13 }, (_, i) => i * 10);
+    const TONE_STOPS = Array.from({ length: 11 }, (_, i) => i * 10);
+
+    const VARIANT_HCT_STATE = {
+        0: ['disabled-and-hidden', 'disabled-and-hidden', 'disabled-and-hidden'], // Monochrome
+        1: ['enabled', 'disabled-and-hidden', 'disabled-and-hidden'], // Neutral
+        2: ['enabled', 'disabled-and-hidden', 'disabled-and-hidden'], // Tonal Spot
+        3: ['enabled', 'disabled-and-hidden', 'disabled-and-hidden'], // Vibrant
+        4: ['enabled', 'disabled-and-hidden', 'disabled-and-hidden'], // Expressive
+        5: ['enabled', 'enabled', 'enabled'], // Fidelity
+        6: ['enabled', 'enabled', 'enabled'], // Content
+        7: ['enabled', 'disabled-and-hidden', 'disabled-and-hidden'], // Rainbow
+        8: ['enabled', 'disabled-and-hidden', 'disabled-and-hidden'], // Fruit Salad
+    };
+
+    const createHueGradient = () =>
+        `linear-gradient(to right, ${HUE_STOPS.map((hue) => {
+            const palette = TonalPalette.fromHct(Hct.from(hue, 100, 50));
+            return hexFromArgb(palette.tone(50));
+        }).join(', ')})`;
+
+    const createChromaGradient = (h, t) =>
+        `linear-gradient(to right, ${CHROMA_STOPS.map((chroma) => {
+            const palette = TonalPalette.fromHct(Hct.from(h, chroma, t));
+            return hexFromArgb(palette.tone(50));
+        }).join(', ')})`;
+
+    const createToneGradient = (h, c) =>
+        `linear-gradient(to right, ${TONE_STOPS.map((tone) => {
+            const palette = TonalPalette.fromHct(Hct.from(h, c, tone));
+            return hexFromArgb(palette.tone(50));
+        }).join(', ')})`;
+
     const initHctPickerDialog = async () => {
         await Promise.all([
+            customElements.whenDefined('mdc-basic-dialog'),
             customElements.whenDefined('mdc-slider'),
             customElements.whenDefined('mdc-select'),
             customElements.whenDefined('mdc-select-option'),
+            customElements.whenDefined('mdc-button'),
         ]);
 
         /**
@@ -90,110 +126,51 @@ import { THEME_VARIANTS } from '../model/theme-variants';
             return Number.isNaN(parsed) ? parseInt(select((s) => s.specVersion)(window.__themeSession), 10) : parsed;
         };
 
-        const createHueGradiant = () => {
-            return `linear-gradient(to right, ${Array.from({ length: 361 }, (_, i) => {
-                const palette = TonalPalette.fromHct(Hct.from(i, 100, 50));
-                const hexColor = hexFromArgb(palette.tone(50));
-                return hexColor;
-            }).join(', ')})`;
-        };
-        const createChromaGradiant = (h, t) => {
-            return `linear-gradient(to right, ${Array.from({ length: 121 }, (_, i) => {
-                const palette = TonalPalette.fromHct(Hct.from(h, i, t));
-                const hexColor = hexFromArgb(palette.tone(50));
-                return hexColor;
-            }).join(', ')})`;
-        };
-        const createToneGradiant = (h, c) => {
-            return `linear-gradient(to right, ${Array.from({ length: 101 }, (_, i) => {
-                const palette = TonalPalette.fromHct(Hct.from(h, c, i));
-                const hexColor = hexFromArgb(palette.tone(50));
-                return hexColor;
-            }).join(', ')})`;
+        const applyColorUpdate = (skipThemeGeneration = false) => {
+            const h = getHSliderValue();
+            const c = getCSliderValue();
+            const t = getTSliderValue();
+            if (Number.isNaN(h) || Number.isNaN(c) || Number.isNaN(t)) return;
+
+            if (!hPreview.hasAttribute('already-updated')) {
+                hPreview.style.setProperty('background', createHueGradient());
+                hPreview.setAttribute('already-updated', '');
+            }
+            cPreview.style.setProperty('background', createChromaGradient(h, t));
+            tPreview.style.setProperty('background', createToneGradient(h, c));
+
+            const paletteArgb = Hct.from(h, c, t).toInt();
+            const cl = getClSliderValue();
+            const variant = getVariantSelectValue();
+            const specVersion = getSpecVersionSelectValue();
+
+            update({
+                sourceColorArgb: paletteArgb,
+                contrastLevel: Number.isNaN(cl) ? 0 : cl,
+                variant: Number.isNaN(variant) ? 2 : variant,
+                specVersion: Number.isNaN(specVersion) ? '2025' : specVersion.toString(),
+            })(window.__themeSession);
+
+            if (!skipThemeGeneration) {
+                document.dispatchEvent(new Event('theme:generate'));
+            }
         };
 
         let timer = null;
         const updateColor = (skipThemeGeneration = false) => {
-            if (timer) {
+            if (timer !== null) {
                 clearTimeout(timer);
                 timer = null;
             }
-
             timer = setTimeout(() => {
-                /** Update Previews */
-                const h = getHSliderValue();
-                const c = getCSliderValue();
-                const t = getTSliderValue();
-                if (Number.isNaN(h) || Number.isNaN(c) || Number.isNaN(t)) return;
-
-                if (!hPreview.hasAttribute('already-updated')) {
-                    hPreview.style.setProperty('background', createHueGradiant());
-                    hPreview.setAttribute('already-updated', '');
-                }
-                cPreview.style.setProperty('background', createChromaGradiant(h, t));
-                tPreview.style.setProperty('background', createToneGradiant(h, c));
-
-                /** Update Config */
-                const paletteArgb = Hct.from(h, c, t).toInt();
-                const cl = getClSliderValue();
-                const variant = getVariantSelectValue();
-                const specVersion = getSpecVersionSelectValue();
-
-                update({
-                    sourceColorArgb: paletteArgb,
-                    contrastLevel: Number.isNaN(cl) ? 0 : cl,
-                    variant: Number.isNaN(variant) ? 2 : variant,
-                    specVersion: Number.isNaN(specVersion) ? '2025' : specVersion.toString(),
-                })(window.__themeSession);
-
-                /** Generation */
-                if (!skipThemeGeneration) {
-                    document.dispatchEvent(new Event('theme:generate'));
-                }
-
-                if (timer) {
-                    clearTimeout(timer);
-                    timer = null;
-                }
+                timer = null;
+                applyColorUpdate(skipThemeGeneration);
             }, 25);
         };
 
         const updateSliderAndPreviewHiddenAttribute = () => {
             const variant = getVariantSelectValue();
-            /**
-             * @typedef {'enabled' | 'disabled' | 'disabled-and-hidden'} HctState
-             * @type {[HctState, HctState, HctState]}
-             * */
-            let hctState = ['enabled', 'enabled', 'enabled'];
-            switch (variant) {
-                case 0: // Monochrome
-                    hctState = ['disabled-and-hidden', 'disabled-and-hidden', 'disabled-and-hidden'];
-                    break;
-                case 1: // Neutral
-                    hctState = ['enabled', 'disabled-and-hidden', 'disabled-and-hidden'];
-                    break;
-                case 2: // Tonal Spot
-                    hctState = ['enabled', 'disabled-and-hidden', 'disabled-and-hidden'];
-                    break;
-                case 3: // Vibrant
-                    hctState = ['enabled', 'disabled-and-hidden', 'disabled-and-hidden'];
-                    break;
-                case 4: // Expressive
-                    hctState = ['enabled', 'disabled-and-hidden', 'disabled-and-hidden'];
-                    break;
-                case 5: // Fidelity
-                    hctState = ['enabled', 'enabled', 'enabled'];
-                    break;
-                case 6: // Content
-                    hctState = ['enabled', 'enabled', 'enabled'];
-                    break;
-                case 7: // Rainbow
-                    hctState = ['enabled', 'disabled-and-hidden', 'disabled-and-hidden'];
-                    break;
-                case 8: // Fruit Salad
-                    hctState = ['enabled', 'disabled-and-hidden', 'disabled-and-hidden'];
-                    break;
-            }
+            const hctState = VARIANT_HCT_STATE[variant] ?? ['enabled', 'enabled', 'enabled'];
 
             hSlider.toggleAttribute('hidden', hctState[0] === 'disabled-and-hidden');
             hPreview.toggleAttribute('hidden', hctState[0] === 'disabled-and-hidden');
@@ -219,11 +196,11 @@ import { THEME_VARIANTS } from '../model/theme-variants';
             updateSliderAndPreviewHiddenAttribute();
         });
 
-        // Init
-        const sourceColorHctArray = Hct.fromInt(select((s) => s.sourceColorArgb)(window.__themeSession));
-        hSlider.value = sourceColorHctArray.hue;
-        cSlider.value = sourceColorHctArray.chroma;
-        tSlider.value = sourceColorHctArray.tone;
+        // Init from current theme session
+        const sourceColorHct = Hct.fromInt(select((s) => s.sourceColorArgb)(window.__themeSession));
+        hSlider.value = sourceColorHct.hue;
+        cSlider.value = sourceColorHct.chroma;
+        tSlider.value = sourceColorHct.tone;
         clSlider.value = select((s) => s.contrastLevel)(window.__themeSession);
 
         const initialVariant = select((s) => s.variant)(window.__themeSession);
@@ -232,34 +209,45 @@ import { THEME_VARIANTS } from '../model/theme-variants';
         specVersionSelect.value = String(initialSpecVersion);
         await Promise.all([variantSelect.updateComplete, specVersionSelect.updateComplete]);
 
-        updateColor(true);
+        applyColorUpdate(true);
         updateSliderAndPreviewHiddenAttribute();
     };
 
     window.__initHctPickerDialog = initHctPickerDialog;
-    if (!window.__hctPickerDialogPageLoadBound) {
-        window.__hctPickerDialogPageLoadBound = true;
-        document.addEventListener('astro:page-load', () => {
-            window.__initHctPickerDialog?.();
-        });
-    }
-
-    initHctPickerDialog();
 </script>
 
-<script is:inline>
-    (() => {
-        if (window.__hctPickerDialogOpenRegistered) return;
-        window.__hctPickerDialogOpenRegistered = true;
+<script>
+    let componentsPromise: Promise<unknown> | null = null;
 
-        document.addEventListener('hct-picker-dialog:open', () => {
-            /**
-             * @type {any}
-             */
-            const dialog = document.getElementById('hct-picker-dialog');
-            dialog?.show();
+    const loadHctPickerComponents = () => {
+        if (!componentsPromise) {
+            componentsPromise = Promise.all([
+                import('@sandlada/mdc/components/dialog'),
+                import('@sandlada/mdc/components/slider'),
+                import('@sandlada/mdc/components/select'),
+                import('@sandlada/mdc/components/button'),
+            ]);
+        }
+        return componentsPromise;
+    };
+
+    const win = window as Window & {
+        __hctPickerDialogOpenRegistered?: boolean;
+        __initHctPickerDialog?: () => Promise<void>;
+    };
+
+    if (!win.__hctPickerDialogOpenRegistered) {
+        win.__hctPickerDialogOpenRegistered = true;
+
+        document.addEventListener('hct-picker-dialog:open', async () => {
+            await loadHctPickerComponents();
+            await customElements.whenDefined('mdc-basic-dialog');
+            await win.__initHctPickerDialog?.();
+
+            const dialog = document.getElementById('hct-picker-dialog') as (HTMLElement & { show?: () => void }) | null;
+            dialog?.show?.();
         });
-    })();
+    }
 </script>
 
 <style>

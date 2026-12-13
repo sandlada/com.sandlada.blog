@@ -10,38 +10,92 @@ interface Props {
     autoGenerateTheme?: boolean;
 }
 
-const { font = 'sans', lang = 'zh-Hant', language = 'traditional-chinese', autoGenerateTheme = true } = Astro.props;
+const {
+    font = 'sans',
+    lang = 'zh-Hant',
+    language = 'traditional-chinese',
+    autoGenerateTheme = true,
+} = Astro.props;
 ---
 
 <!doctype html>
-<html lang={lang}>
+<html lang={lang} data-font-style={font}>
     <head>
         <style is:inline>
             :root:not([dark]) {
-                background: var(--md-sys-color-surface, #fff);
-            }
-            :root[dark] {
-                background: var(--md-sys-color-surface, #000);
-            }
-
-            :root:not([dark]) {
                 color-scheme: light;
+                background: var(--md-sys-color-surface, #f8faf3);
             }
             :root[dark] {
                 color-scheme: dark;
+                background: var(--md-sys-color-surface, #0c0f0b);
+            }
+            :root {
+                --md-sys-color-background: light-dark(#f8faf3, #0c0f0b);
+                --md-sys-color-on-background: light-dark(#2d342c, #e0e8db);
+                --md-sys-color-surface: light-dark(#f8faf3, #0c0f0b);
+                --md-sys-color-surface-dim: light-dark(#d5dcd0, #0c0f0b);
+                --md-sys-color-surface-bright: light-dark(#f8faf3, #272e26);
+                --md-sys-color-surface-container-lowest: light-dark(#ffffff, #000000);
+                --md-sys-color-surface-container-low: light-dark(#f1f5ec, #10150f);
+                --md-sys-color-surface-container: light-dark(#eaf0e5, #161b15);
+                --md-sys-color-surface-container-high: light-dark(#e4eadf, #1b211a);
+                --md-sys-color-surface-container-highest: light-dark(#dde5d8, #212820);
+                --md-sys-color-on-surface: light-dark(#2d342c, #e0e8db);
+                --md-sys-color-on-surface-variant: light-dark(#5a6157, #a6ada2);
+                --md-sys-color-outline: light-dark(#757d72, #70786d);
+                --md-sys-color-outline-variant: light-dark(#adb4a9, #434a41);
+                --md-sys-color-inverse-surface: light-dark(#0c0f0b, #f8faf3);
+                --md-sys-color-inverse-on-surface: light-dark(#9b9e97, #535651);
+                --md-sys-color-primary: light-dark(#3f6840, #acd0a9);
+                --md-sys-color-on-primary: light-dark(#e9ffe4, #29472a);
+                --md-sys-color-primary-container: light-dark(#c0efbc, #3b5a3b);
+                --md-sys-color-on-primary-container: light-dark(#325b34, #c9edc4);
+                --md-sys-color-inverse-primary: light-dark(#cdfdc9, #476747);
+                --md-sys-color-secondary: light-dark(#526450, #b9ccb4);
+                --md-sys-color-on-secondary: light-dark(#ebfee5, #344433);
+                --md-sys-color-secondary-container: light-dark(#d5e8d0, #2f3f2e);
+                --md-sys-color-on-secondary-container: light-dark(#455644, #b2c5ad);
+                --md-sys-color-tertiary: light-dark(#5e632e, #f9febb);
+                --md-sys-color-on-tertiary: light-dark(#f9febb, #5e632e);
+                --md-sys-color-tertiary-container: light-dark(#f4f9b6, #ebf0ae);
+                --md-sys-color-on-tertiary-container: light-dark(#5b5f2b, #565a27);
+                --md-sys-color-error: light-dark(#a73b21, #f97758);
+                --md-sys-color-on-error: light-dark(#fff7f6, #450900);
+                --md-sys-color-error-container: light-dark(#fd795a, #85230a);
+                --md-sys-color-on-error-container: light-dark(#6e1400, #ff9b82);
             }
         </style>
+        <style id="cached-theme-style" is:inline></style>
 
         <script is:inline>
             try {
                 const raw = localStorage.getItem('app-theme');
-                if (raw) {
-                    const parsed = JSON.parse(raw);
-                    const isDark = parsed?.data?.isDark ?? parsed?.isDark;
-                    if (isDark === true) {
-                        document.documentElement.setAttribute('dark', '');
-                    } else if (isDark === false) {
-                        document.documentElement.removeAttribute('dark');
+                const parsed = raw ? JSON.parse(raw) : null;
+                const data = parsed && typeof parsed === 'object' && 'data' in parsed ? parsed.data : parsed;
+                const isDark = data?.isDark;
+                if (isDark === true) {
+                    document.documentElement.setAttribute('dark', '');
+                } else if (isDark === false) {
+                    document.documentElement.removeAttribute('dark');
+                }
+
+                const cachedRaw = localStorage.getItem('app-theme-css');
+                if (cachedRaw) {
+                    const cached = JSON.parse(cachedRaw);
+                    const sourceColorArgb = data?.sourceColorArgb ?? 4283073101;
+                    const parsedContrast = Number(data?.contrastLevel ?? 0);
+                    const contrastLevel = Number.isNaN(parsedContrast) ? 0 : parsedContrast;
+                    const parsedVariant = Number.parseInt(data?.variant ?? 2, 10);
+                    const variant = Number.isNaN(parsedVariant) ? 2 : parsedVariant;
+                    const specVersion = data?.specVersion ?? '2025';
+                    const cssStyleMode = data?.cssStyleMode ?? 'scheme';
+                    const expectedKey = `${sourceColorArgb}|${contrastLevel}|${variant}|${specVersion}|${cssStyleMode}`;
+                    if (cached && cached.key === expectedKey && typeof cached.css === 'string') {
+                        const styleEl = document.getElementById('cached-theme-style');
+                        if (styleEl) {
+                            styleEl.textContent = cached.css;
+                        }
                     }
                 }
             } catch {}
@@ -178,17 +232,6 @@ const { font = 'sans', lang = 'zh-Hant', language = 'traditional-chinese', autoG
             };
 
             document.documentElement.addEventListener('font:attribute-change', handleAttributeChange);
-
-            // Init
-            document.documentElement.dispatchEvent(
-                new CustomEvent('font:attribute-change', {
-                    detail: {
-                        font: 'sans',
-                    },
-                    bubbles: true,
-                    cancelable: false,
-                }),
-            );
         </script>
 
         <!-- Material Theme Generator autoGenerateTheme is true. -->
@@ -244,6 +287,10 @@ const { font = 'sans', lang = 'zh-Hant', language = 'traditional-chinese', autoG
                     const sheet = new CSSStyleSheet();
                     sheet.replaceSync(style);
                     document.adoptedStyleSheets = [sheet];
+                    const cachedStyleEl = document.getElementById('cached-theme-style');
+                    if (cachedStyleEl && cachedStyleEl.textContent) {
+                        cachedStyleEl.textContent = '';
+                    }
                 }
             }
 
@@ -319,59 +366,65 @@ const { font = 'sans', lang = 'zh-Hant', language = 'traditional-chinese', autoG
                 }
             }
 
+            const THEME_CSS_CACHE_KEY = 'app-theme-css';
+            const THEME_DEBOUNCE_MS = 25;
             let timer = null;
+            let lastRunTime = 0;
+
+            const generateAndApplyTheme = () => {
+                lastRunTime = performance.now();
+                const config = select((s) => s)(window.__themeSession);
+
+                const parsedContrast = Number(config.contrastLevel);
+                const contrastLevel = Number.isNaN(parsedContrast) ? 0 : parsedContrast;
+                const parsedVariant = Number.parseInt(config.variant, 10);
+                const variant = Number.isNaN(parsedVariant) ? 2 : parsedVariant;
+
+                const theme = MaterialColorService.createTheme({
+                    sourceColor: Hct.fromInt(config.sourceColorArgb),
+                    contrastLevel,
+                    variant,
+                    specVersion: config.specVersion,
+                    palettes: {},
+                });
+                const tokensCSS = ThemeController.fromColorsToCSS({ theme, cssStyleMode: config.cssStyleMode });
+
+                const keyColors =
+                    `--md-sys-color-primary-key-color:${hexFromArgb(theme.palettes.primaryPalette.keyColor.toInt())};` +
+                    `--md-sys-color-secondary-key-color:${hexFromArgb(theme.palettes.secondaryPalette.keyColor.toInt())};` +
+                    `--md-sys-color-tertiary-key-color:${hexFromArgb(theme.palettes.tertiaryPalette.keyColor.toInt())};` +
+                    `--md-sys-color-error-key-color:${hexFromArgb(theme.palettes.errorPalette.keyColor.toInt())};` +
+                    `--md-sys-color-neutral-key-color:${hexFromArgb(theme.palettes.neutralPalette.keyColor.toInt())};` +
+                    `--md-sys-color-neutral-variant-key-color:${hexFromArgb(theme.palettes.neutralVariantPalette.keyColor.toInt())};`;
+
+                const allCss = (`:root{${keyColors}}` + tokensCSS)
+                    .replaceAll('--md', '\n    --md')
+                    .replaceAll('neutralVariant', 'neutral-variant')
+                    .replaceAll(':root{', '\n:root{')
+                    .replaceAll('}', '\n}\n');
+
+                ThemeController.updateTheme(allCss);
+
+                try {
+                    const cacheKey = `${config.sourceColorArgb}|${contrastLevel}|${variant}|${config.specVersion}|${config.cssStyleMode}`;
+                    localStorage.setItem(THEME_CSS_CACHE_KEY, JSON.stringify({ key: cacheKey, css: allCss }));
+                } catch {}
+            };
+
             const updateTheme = () => {
                 if (timer !== null) {
                     clearTimeout(timer);
                     timer = null;
                 }
+                const elapsed = performance.now() - lastRunTime;
+                if (lastRunTime === 0 || elapsed >= THEME_DEBOUNCE_MS) {
+                    generateAndApplyTheme();
+                    return;
+                }
                 timer = setTimeout(() => {
-                    const config = select((s) => s)(window.__themeSession);
-
-                    const parsedContrast = Number(config.contrastLevel);
-                    const parsedVariant = Number.parseInt(config.variant, 10);
-
-                    const theme = MaterialColorService.createTheme({
-                        sourceColor: Hct.fromInt(config.sourceColorArgb),
-                        contrastLevel: Number.isNaN(parsedContrast) ? 0 : parsedContrast,
-                        variant: Number.isNaN(parsedVariant) ? 2 : parsedVariant,
-                        specVersion: config.specVersion,
-                        palettes: {
-                            // primaryPalette: config.isPrimaryPaletteEnabled ? TonalPalette.fromInt(config.primaryPaletteArgb) : undefined,
-                            // secondaryPalette: config.isSecondaryPaletteEnabled ? TonalPalette.fromInt(config.secondaryPaletteArgb) : undefined,
-                            // tertiaryPalette: config.isTertiaryPaletteEnabled ? TonalPalette.fromInt(config.tertiaryPaletteArgb) : undefined,
-                            // errorPalette: config.isErrorPaletteEnabled ? TonalPalette.fromInt(config.errorPaletteArgb) : undefined,
-                            // neutralPalette: config.isNeutralPaletteEnabled ? TonalPalette.fromInt(config.neutralPaletteArgb) : undefined,
-                            // neutralVariantPalette: config.isNeutralVariantPaletteEnabled ? TonalPalette.fromInt(config.neutralVariantPaletteArgb) : undefined,
-                        },
-                    });
-                    const tokensCSS = ThemeController.fromColorsToCSS({ theme, cssStyleMode: config.cssStyleMode });
-                    const palettes = Object.entries(theme.palettes).map(([key, palette]) => ({
-                        name: key.replace('Palette', ''),
-                        palette: MaterialPaletteService.createPalette({
-                            palette,
-                            tones: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80, 85, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100],
-                        }),
-                    }));
-                    const palettesCSS = ThemeController.fromPalettesToCSS(palettes);
-
-                    const keyColors =
-                        `--md-sys-color-primary-key-color:${hexFromArgb(theme.palettes.primaryPalette.keyColor.toInt())};` +
-                        `--md-sys-color-secondary-key-color:${hexFromArgb(theme.palettes.secondaryPalette.keyColor.toInt())};` +
-                        `--md-sys-color-tertiary-key-color:${hexFromArgb(theme.palettes.tertiaryPalette.keyColor.toInt())};` +
-                        `--md-sys-color-error-key-color:${hexFromArgb(theme.palettes.errorPalette.keyColor.toInt())};` +
-                        `--md-sys-color-neutral-key-color:${hexFromArgb(theme.palettes.neutralPalette.keyColor.toInt())};` +
-                        `--md-sys-color-neutral-variant-key-color:${hexFromArgb(theme.palettes.neutralVariantPalette.keyColor.toInt())};`;
-
-                    const allCss = (`:root{${keyColors}}` + tokensCSS + palettesCSS).replaceAll('--md', '\n    --md').replaceAll('neutralVariant', 'neutral-variant').replaceAll(':root{', '\n:root{').replaceAll('}', '\n}\n');
-
-                    ThemeController.updateTheme(allCss);
-
-                    if (timer !== null) {
-                        clearTimeout(timer);
-                        timer = null;
-                    }
-                }, 25);
+                    timer = null;
+                    generateAndApplyTheme();
+                }, THEME_DEBOUNCE_MS);
             };
 
             document.addEventListener('theme:generate', updateTheme);
@@ -410,25 +463,17 @@ const { font = 'sans', lang = 'zh-Hant', language = 'traditional-chinese', autoG
 
 <!-- Import MDC Components globally. -->
 <script>
-    import '@sandlada/mdc/components/avatar';
-    import '@sandlada/mdc/components/button';
-    import '@sandlada/mdc/components/dialog';
     import '@sandlada/mdc/components/elevation';
     import '@sandlada/mdc/components/expressive-progress-indicator';
     import '@sandlada/mdc/components/focus-ring';
     import '@sandlada/mdc/components/icon';
     import '@sandlada/mdc/components/icon-button';
-    import '@sandlada/mdc/components/menu';
     import '@sandlada/mdc/components/navigation-bar';
     import '@sandlada/mdc/components/navigation-rail';
     import '@sandlada/mdc/components/navigation-tab';
-    import '@sandlada/mdc/components/on-this-page';
     import '@sandlada/mdc/components/popover';
-    import '@sandlada/mdc/components/radio-button';
     import '@sandlada/mdc/components/ripple';
-    import '@sandlada/mdc/components/search';
-    import '@sandlada/mdc/components/select';
-    import '@sandlada/mdc/components/slider';
+    import { prefetch } from 'astro:prefetch';
     import { navigate } from 'astro:transitions/client';
 
     const OVERLAY_SHOW_DELAY_MS = 100;
@@ -578,6 +623,35 @@ const { font = 'sans', lang = 'zh-Hant', language = 'traditional-chinese', autoG
         },
         { capture: true },
     );
+
+    const prefetchedTabUrls = new Set<string>();
+    const handleNavigationTabPrefetch = (event: Event) => {
+        const tab = (event.target as Element | null)?.closest?.('mdc-navigation-tab[href]');
+        if (!tab) return;
+
+        const href = tab.getAttribute('href');
+        const target = tab.getAttribute('target');
+        if (!href || (target && target !== '_self')) return;
+
+        const url = new URL(href, location.href);
+        if (url.origin !== location.origin) return;
+
+        const isCurrentRoute = url.pathname === location.pathname && url.search === location.search && (!url.hash || url.hash === location.hash);
+        if (tab.hasAttribute('checked') || isCurrentRoute) return;
+
+        const destination = url.pathname + url.search;
+        if (prefetchedTabUrls.has(destination)) return;
+        prefetchedTabUrls.add(destination);
+
+        try {
+            prefetch(destination);
+        } catch {
+            // Prefetch may be unavailable or disabled
+        }
+    };
+
+    document.addEventListener('pointerenter', handleNavigationTabPrefetch, { capture: true });
+    document.addEventListener('focusin', handleNavigationTabPrefetch, { capture: true });
 </script>
 
 <style is:global>
