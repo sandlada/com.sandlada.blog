@@ -1,19 +1,16 @@
 ---
-import PageHeader from '../features/site-chrome/components/PageHeader.astro';
 import RootHTMLLayout from '../layouts/RootHTMLLayout.astro';
+import StandardPageLayout from '../layouts/StandardPageLayout.astro';
 import ArticleCard from '../features/article/components/ArticleCard.astro';
 import TheLatestArticleShow from '../features/article/components/TheLatestArticleShow.astro';
-import NavigationBar from '../features/navigation/components/NavigationBar.astro';
-import NavigationRail from '../features/navigation/components/NavigationRail.astro';
 import PageMeta from '@sandlada/astro-page-meta';
 import BlogIcon from '../../public/blog-icon.svg';
 import WebsiteCover from '../../public/website-cover.png';
-import NavigationablePageLayout from '../layouts/NavigationablePageLayout.astro';
-import PageFooter from '../features/site-chrome/components/PageFooter.astro';
 import { getAllArticles } from '../features/article/data/get-all-articles';
 import { filterVisibleArticles } from '../features/article/model/filter-visible-articles';
 import { filterFeaturedArticles } from '../features/article/model/filter-featured-articles';
 import { getLatestArticles } from '../features/article/model/get-latest-articles';
+import TheFeaturedArticleShow from '@/features/article/components/TheFeaturedArticleShow.astro';
 
 const visibleArticles = filterVisibleArticles(await getAllArticles());
 
@@ -22,18 +19,17 @@ const articleOrganized = {
     featuredArticles: filterFeaturedArticles(visibleArticles),
 };
 
-const canonicalUrl = new URL(Astro.url.pathname, Astro.site)
+const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
 const jsonLd = {
-    "@context": "https://schema.org",
-    "@type": "Organization",
-    "name": "Kai Orion's Blog",
-    "url": "https://blog.sandlada.com",
-    "logo": WebsiteCover.src
-}
+    '@context': 'https://schema.org',
+    '@type': 'Organization',
+    name: "Kai Orion's Blog",
+    url: 'https://blog.sandlada.com',
+    logo: WebsiteCover.src,
+};
 ---
 
 <RootHTMLLayout lang="zh-Hant">
-
     <script slot="before-head" type="application/ld+json" set:html={JSON.stringify(jsonLd)}></script>
 
     <PageMeta
@@ -54,30 +50,17 @@ const jsonLd = {
         imageAlt="A website icon with the word Blog written in the center."
     />
 
-    <NavigationablePageLayout slot="body">
-        <NavigationBar slot="navigation-bar"></NavigationBar>
-        <NavigationRail slot="navigation-rail"></NavigationRail>
-        <div slot="content">
+    <StandardPageLayout slot="body">
+        <h2 class="ml-[16px] headline-small md:headline-medium lg:headline-large">Our Latest Articles</h2>
+        <TheLatestArticleShow theLatestArticle={articleOrganized.theLatestArticle} />
 
-            <PageHeader></PageHeader>
-
-            <h2 class="headline-small md:headline-medium lg:headline-large">Our Latest Articles</h2>
-            <TheLatestArticleShow theLatestArticle={articleOrganized.theLatestArticle}></TheLatestArticleShow>
-
-            <h2 class="mt-space headline-small md:headline-medium lg:headline-large">Featured Articles</h2>
-            {
-                articleOrganized.featuredArticles.map(article => (
-                    <ArticleCard article={article}></ArticleCard>
-                ))
-            }
-
-            <PageFooter></PageFooter>
-        </div>
-    </NavigationablePageLayout>
+        <h2 class="mt-space ml-[16px] headline-small md:headline-medium lg:headline-large">Featured Articles</h2>
+        <TheFeaturedArticleShow articles={articleOrganized.featuredArticles} />
+    </StandardPageLayout>
 </RootHTMLLayout>
 
 <script>
-    import "@sandlada/mdc/components/icon-button";
+    import '@sandlada/mdc/components/icon-button';
 </script>
 
 <style>

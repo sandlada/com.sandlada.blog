@@ -1,0 +1,19 @@
+---
+import NavigationBar from '../features/navigation/components/NavigationBar.astro';
+import NavigationRail from '../features/navigation/components/NavigationRail.astro';
+import PageFooter from '../features/site-chrome/components/PageFooter.astro';
+import PageHeader from '../features/site-chrome/components/PageHeader.astro';
+import NavigationablePageLayout from './NavigationablePageLayout.astro';
+import WavyDivider from '@/shared/components/WavyDivider.astro';
+---
+
+<NavigationablePageLayout>
+    <NavigationBar slot="navigation-bar" />
+    <NavigationRail slot="navigation-rail" />
+    <div slot="content">
+        <PageHeader className="mx-[16px] mt-[16px]" />
+        <slot />
+        <WavyDivider />
+        <PageFooter className="mx-[16px] mb-[56px]" />
+    </div>
+</NavigationablePageLayout>

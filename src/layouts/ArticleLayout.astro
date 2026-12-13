@@ -20,6 +20,7 @@ import type { ArticleEntry, ResolvedReference } from '../features/article/model/
 import { mapArticleLanguage } from '../features/article-page/model/map-article-language';
 import { mapOgLocale } from '../features/article-page/model/map-og-locale';
 import { buildArticleJsonLd } from '../features/article-page/model/build-article-json-ld';
+import WavyDivider from '@/shared/components/WavyDivider.astro';
 
 interface Props {
     entry: ArticleEntry;
@@ -105,7 +106,9 @@ const jsonLd = buildArticleJsonLd(entry, WebsiteCover.src);
         <RelatedArticles relatedArticles={relatedArticles} />
         <ReferencesSection references={resolvedReferences} />
 
-        <PageFooter />
+        <WavyDivider />
+
+        <PageFooter className="mb-[56px]" />
     </ArticlePage>
 </RootHTMLLayout>
 
