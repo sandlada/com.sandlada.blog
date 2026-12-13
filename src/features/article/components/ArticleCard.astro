@@ -1,55 +1,39 @@
 ---
-import ProgressiveImage from '../../../shared/components/ProgressiveImage.astro'
-import { partitionArticleTags } from '../model/partition-article-tags'
-import type { CollectionEntry } from 'astro:content'
+import ProgressiveImage from '../../../shared/components/ProgressiveImage.astro';
+import { partitionArticleTags } from '../model/partition-article-tags';
+import type { CollectionEntry } from 'astro:content';
 
 interface Props {
-    article: CollectionEntry<'articles'>
+    article: CollectionEntry<'articles'>;
 }
 
-const { article } = Astro.props
-const { visibleTags, hasOverflow, allTags } = partitionArticleTags(article.data.meta.keywords)
-
+const { article } = Astro.props;
+const { visibleTags, hasOverflow, allTags } = partitionArticleTags(article.data.meta.keywords);
 ---
 
 <a class="article-show-item lg-vertical col-span-1" tabindex="0" target="_self" href={`/article/${article.data.id}/`}>
-    {
-        article.data.cover.image && (
-            <ProgressiveImage
-                src={article.data.cover.image}
-                alt={article.data.cover.alt ?? ''}
-                class="cover-image"
-                width={1280}
-                height={640}
-                widths={[240, 480, 800]}
-                sizes="(max-width: 1024px) 96px, 33vw"
-                loading="lazy"
-            />
-        )
-    }
-    <h3 class="title title-small md:title-medium line-clamp-2">{ article.data.meta.title }</h3>
-    <p class="description body-small md:body-medium line-clamp-2">{ article.data.meta.description }</p>
-    <p class="author label-small md:label-medium">{ article.data.meta.authors.join(', ') }</p>
+    {article.data.cover.image && (
+        <ProgressiveImage src={article.data.cover.image} alt={article.data.cover.alt ?? ''} class="cover-image" width={1280} height={640} widths={[240, 480, 800]} sizes="(max-width: 1024px) 96px, 33vw" loading="lazy" />
+    )}
+    <h3 class="title title-small md:title-medium line-clamp-2">{article.data.meta.title}</h3>
+    <p class="description body-small md:body-medium line-clamp-2">{article.data.meta.description}</p>
+    <p class="author label-small md:label-medium">{article.data.meta.authors.join(', ')}</p>
     <div class="tags">
-        {visibleTags.map(key => <span>{key}</span>)}
-        {
-            hasOverflow && (
-                <mdc-popover class="tags-popover" placement="top" arrow label="All tags">
-                    <button
-                        type="button"
-                        slot="trigger"
-                        class="tags-more-trigger"
-                        aria-label={`Show all ${allTags.length} tags`}
-                        title={`Show all ${allTags.length} tags`}
-                    >
-                        +
-                    </button>
-                    <div class="tags-popover-list">
-                        {allTags.map(key => <span>{key}</span>)}
-                    </div>
-                </mdc-popover>
-            )
-        }
+        {visibleTags.map((key) => (
+            <span>{key}</span>
+        ))}
+        {hasOverflow && (
+            <mdc-popover class="tags-popover" placement="top" arrow label="All tags">
+                <button type="button" slot="trigger" class="tags-more-trigger" aria-label={`Show all ${allTags.length} tags`} title={`Show all ${allTags.length} tags`}>
+                    +
+                </button>
+                <div class="tags-popover-list">
+                    {allTags.map((key) => (
+                        <span>{key}</span>
+                    ))}
+                </div>
+            </mdc-popover>
+        )}
     </div>
     <mdc-focus-ring></mdc-focus-ring>
 </a>
@@ -57,17 +41,17 @@ const { visibleTags, hasOverflow, allTags } = partitionArticleTags(article.data.
 <script>
     const bindTagPopovers = () => {
         document.querySelectorAll<HTMLElement>('.article-show-item .tags-popover').forEach((popover) => {
-            if (popover.dataset.bound === 'true') return
-            popover.dataset.bound = 'true'
+            if (popover.dataset.bound === 'true') return;
+            popover.dataset.bound = 'true';
             popover.addEventListener('click', (event) => {
-                event.preventDefault()
-                event.stopPropagation()
-            })
-        })
-    }
+                event.preventDefault();
+                event.stopPropagation();
+            });
+        });
+    };
 
-    bindTagPopovers()
-    document.addEventListener('astro:page-load', bindTagPopovers)
+    bindTagPopovers();
+    document.addEventListener('astro:page-load', bindTagPopovers);
 </script>
 
 <style>
@@ -87,17 +71,16 @@ const { visibleTags, hasOverflow, allTags } = partitionArticleTags(article.data.
         padding: 4px;
         text-decoration-line: none;
         -webkit-tap-highlight-color: transparent;
-        margin-block-end: 4px;
 
         transition-property: background, color, border-radius;
         transition-duration: 150ms;
 
-        &>:is(.title, .description, .author) {
+        & > :is(.title, .description, .author) {
             margin: 0;
             box-sizing: border-box;
         }
 
-        &>.title {
+        & > .title {
             @apply title-small md:title-medium;
             grid-column: 1/2;
             grid-row: 1/2;
@@ -105,21 +88,21 @@ const { visibleTags, hasOverflow, allTags } = partitionArticleTags(article.data.
             margin-block-start: 16px;
             color: var(--md-sys-color-on-surface);
         }
-        &>.description {
+        & > .description {
             @apply body-small md:body-medium;
             grid-column: 1/2;
             grid-row: 2/3;
             margin-inline-start: 16px;
             color: var(--md-sys-color-on-surface-variant);
         }
-        &>.author {
+        & > .author {
             @apply label-small md:label-medium;
             grid-column: 1/2;
             grid-row: 3/4;
             margin-inline-start: 16px;
             color: var(--md-sys-color-on-surface-variant);
         }
-        &>.tags {
+        & > .tags {
             @apply label-small md:label-medium;
             grid-column: 1/2;
             grid-row: 4/5;
@@ -129,14 +112,14 @@ const { visibleTags, hasOverflow, allTags } = partitionArticleTags(article.data.
             flex-wrap: wrap;
             align-items: center;
             gap: 4px;
-            &>span {
+            & > span {
                 padding-inline: 4px;
                 padding-block: 4px;
                 border-radius: 4px;
                 background: var(--md-sys-color-surface);
                 color: var(--md-sys-color-on-surface-variant);
             }
-            &>.tags-popover {
+            & > .tags-popover {
                 display: inline-flex;
                 &[open] {
                     z-index: 1;
@@ -155,7 +138,9 @@ const { visibleTags, hasOverflow, allTags } = partitionArticleTags(article.data.
                 display: inline-flex;
                 align-items: center;
                 justify-content: center;
-                transition: background 150ms, color 150ms;
+                transition:
+                    background 150ms,
+                    color 150ms;
                 &:hover,
                 &:focus-visible {
                     outline: none;
@@ -168,7 +153,7 @@ const { visibleTags, hasOverflow, allTags } = partitionArticleTags(article.data.
                 flex-wrap: wrap;
                 gap: 4px;
                 max-width: 280px;
-                &>span {
+                & > span {
                     padding-inline: 4px;
                     padding-block: 4px;
                     border-radius: 4px;
@@ -182,7 +167,7 @@ const { visibleTags, hasOverflow, allTags } = partitionArticleTags(article.data.
             z-index: 1;
         }
 
-        &>.cover-image {
+        & > .cover-image {
             grid-column: 2/3;
             grid-row: 1/5;
             width: 100%;
@@ -213,7 +198,5 @@ const { visibleTags, hasOverflow, allTags } = partitionArticleTags(article.data.
         &:active {
             border-radius: 12px;
         }
-
-
     }
 </style>
