@@ -1,0 +1,15 @@
+---
+import NotoSerif from './NotoSerif.astro'
+import NotoSerifSC from './NotoSerifSC.astro'
+import NotoSerifTC from './NotoSerifTC.astro'
+
+interface Props {
+    language?: 'english' | 'traditional-chinese' | 'simplified-chinese'
+}
+
+const { language = 'traditional-chinese' } = Astro.props
+---
+
+{language === 'english' && <NotoSerif />}
+{language === 'simplified-chinese' && <NotoSerifSC />}
+{language === 'traditional-chinese' && <NotoSerifTC />}

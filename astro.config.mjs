@@ -76,6 +76,10 @@ export default defineConfig({
     site: "https://blog.sandlada.com",
     trailingSlash: "always",
     output: "static",
+    prefetch: {
+        prefetchAll: true,
+        defaultStrategy: 'hover',
+    },
     integrations: [
         mdx({}),
         sitemap({
@@ -93,6 +97,14 @@ export default defineConfig({
     vite: {
         resolve: {
             tsconfigPaths: true,
+            alias: {
+                '@material/material-color-utilities': path.resolve(
+                    path.dirname(fileURLToPath(import.meta.url)),
+                    'public',
+                    'vendor',
+                    'material-color-utilities.js',
+                ),
+            },
         },
         plugins: [tailwindcss()],
     },

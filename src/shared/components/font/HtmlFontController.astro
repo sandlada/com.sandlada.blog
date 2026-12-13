@@ -8,9 +8,8 @@ interface Props {
 }
 
 const { language } = Astro.props
-
 ---
 
-{language === 'english' && <NotoSans></NotoSans>}
-{language === 'simplified-chinese' && <NotoSansSC></NotoSansSC>}
-{language === 'traditional-chinese' && <NotoSansTC></NotoSansTC>}
+{language === 'english' && <NotoSans />}
+{language === 'simplified-chinese' && <NotoSansSC />}
+{language === 'traditional-chinese' && <NotoSansTC />}

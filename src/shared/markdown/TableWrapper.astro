@@ -1,0 +1,13 @@
+---
+import type { HTMLAttributes } from 'astro/types'
+
+type Props = HTMLAttributes<'table'>
+
+const props = Astro.props
+---
+
+<div class="table-wrapper">
+    <table {...props}>
+        <slot />
+    </table>
+</div>
