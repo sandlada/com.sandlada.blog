@@ -22,7 +22,8 @@ import { mapOgLocale } from '../features/article-page/model/map-og-locale';
 import { buildArticleJsonLd } from '../features/article-page/model/build-article-json-ld';
 import WavyDivider from '@/shared/components/WavyDivider.astro';
 import TableWrapper from '../shared/markdown/TableWrapper.astro';
-import HtmlSerifFontController from '../shared/components/font/HtmlSerifFontController.astro';
+import HtmlCodeFontController from '../shared/components/font/HtmlCodeFontController.astro';
+import { articleHasCode } from '../features/article-page/model/article-has-code';
 
 interface Props {
     entry: ArticleEntry;
@@ -48,11 +49,12 @@ const {
 
 const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
 const jsonLd = buildArticleJsonLd(entry, WebsiteCover.src);
+const hasCode = articleHasCode(entry.body);
 ---
 
-<RootHTMLLayout autoGenerateTheme={false} lang={mapArticleLanguage(language)}>
+<RootHTMLLayout autoGenerateTheme={false} allowSerif={true} lang={mapArticleLanguage(language)}>
     <script slot="before-head" type="application/ld+json" set:html={JSON.stringify(jsonLd)} />
-    <HtmlSerifFontController slot="head" />
+    {hasCode && <HtmlCodeFontController slot="head" />}
     <PageMeta
         slot="head"
         title={`${title} - Kai Orion's Blog`}
@@ -141,6 +143,7 @@ const jsonLd = buildArticleJsonLd(entry, WebsiteCover.src);
     import '@sandlada/mdc/components/on-this-page';
     import '@sandlada/mdc/components/radio-button';
     import '@sandlada/mdc/components/select';
+    import { loadSerifFonts, readStoredArticleFont } from '../shared/lib/font-loaders';
 
     declare global {
         interface Window {
@@ -158,6 +161,12 @@ const jsonLd = buildArticleJsonLd(entry, WebsiteCover.src);
         }
     };
 
+    const ensureArticleSerifLoaded = () => {
+        if (document.getElementById('article-wrapper') && readStoredArticleFont() === 'serif') {
+            void loadSerifFonts();
+        }
+    };
+
     window.__placeArticleAuthors = placeArticleAuthors;
 
     if (!window.__articleAuthorsPlacementBound) {
@@ -167,10 +176,12 @@ const jsonLd = buildArticleJsonLd(entry, WebsiteCover.src);
         });
         document.addEventListener('astro:page-load', () => {
             window.__placeArticleAuthors?.(document);
+            ensureArticleSerifLoaded();
         });
     }
 
     placeArticleAuthors(document);
+    ensureArticleSerifLoaded();
 </script>
 
 <script type="module" is:inline>
@@ -470,7 +481,7 @@ const jsonLd = buildArticleJsonLd(entry, WebsiteCover.src);
             word-break: break-word; /* 長單字或長字串必要時強制斷行 */
             overflow-x: auto;
             @apply body-small md:body-medium;
-            font-family: 'Jetbrains Mono', 'Noto Sans Mono', 'monospace';
+            font-family: var(--font-stack-mono);
         }
 
         blockquote {
