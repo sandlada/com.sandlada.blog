@@ -8,9 +8,6 @@
         "@fontsource-variable/noto-serif": "^5.3.1",
         "@fontsource-variable/noto-serif-sc": "^5.3.2",
         "@fontsource-variable/noto-serif-tc": "^5.3.2",
-        "@fontsource/jetbrains-mono": "^5.3.1",
-        "@fontsource/roboto-flex": "^5.3.2",
-        "@material/web": "^2.5.0",
         "astro": "^7.4.14",
         "typescript": "^6.0.3"
     },
@@ -48,8 +45,8 @@
     "scripts": {
         "astro": "astro",
         "build": "astro build",
-        "bundle:dc": "npx esbuild ./scripts/dc-entry.js --bundle --format=esm --minify --sourcemap --outfile=public/vendor/document-context.js",
-        "bundle:mcu": "npx esbuild ./scripts/mcu-entry.js --bundle --format=esm --minify --sourcemap --outfile=public/vendor/material-color-utilities.js",
+        "bundle:dc": "npx esbuild ./scripts/dc-entry.js --bundle --format=esm --minify --outfile=public/vendor/document-context.js",
+        "bundle:mcu": "npx esbuild ./scripts/mcu-entry.js --bundle --format=esm --minify --outfile=public/vendor/material-color-utilities.js",
         "bundle:vendor": "npm run bundle:dc && npm run bundle:mcu",
         "catalog": "node scripts/generate-catalog.js",
         "check": "astro check",

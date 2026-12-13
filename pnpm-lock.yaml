@@ -206,15 +206,6 @@ importers:
       '@fontsource-variable/noto-serif-tc':
         specifier: ^5.3.2
         version: 5.3.2
-      '@fontsource/jetbrains-mono':
-        specifier: ^5.3.1
-        version: 5.3.1
-      '@fontsource/roboto-flex':
-        specifier: ^5.3.2
-        version: 5.3.2
-      '@material/web':
-        specifier: ^2.5.0
-        version: 2.5.0
       astro:
         specifier: ^7.4.14
         version: 7.4.14(@types/node@24.12.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.8.3)
@@ -775,12 +766,6 @@ packages:
   '@fontsource-variable/noto-serif@5.3.1':
     resolution: {integrity: sha512-huxuz7yZHMGGKTV+DYNnjQ5u8cVUXjh69GaIvQJiPUQiCNKnA5KS5wnaYd5UPJDAwf28AgNNWAOqPq8uem5jVg==}
 
-  '@fontsource/jetbrains-mono@5.3.1':
-    resolution: {integrity: sha512-3OfoLKmS/+uhTMWUhJRlrzkw/1L0fFQ76nMa6KEa4XooF2vI1h8kFIf2G7LOt9GMiYnXWHBfFKwDjrpjqy/5bQ==}
-
-  '@fontsource/roboto-flex@5.3.2':
-    resolution: {integrity: sha512-SodYTlUfN4pGtc6ZQSMvWOecPMXP8tixCYk2aHfo8JAY5/Mp2MlVzcuY2bFwMVFF0Unb+Xzui2x9PT7bLTukoA==}
-
   '@img/colour@1.1.0':
     resolution: {integrity: sha512-Td76q7j57o/tLVdgS746cYARfSyxk8iEfRxewL9h4OMzYhbW4TAcppl0mT4eyqXddh6L/jwoM75mo7ixa/pCeQ==}
     engines: {node: '>=18'}
@@ -979,9 +964,6 @@ packages:
 
   '@material/material-color-utilities@0.4.0':
     resolution: {integrity: sha512-dlq6VExJReb8dhjj3a/yTigr3ncNwoFmL5Iy2ENtbDX03EmNeOEdZ+vsaGrj7RTuO+mB7L58II4LCsl4NpM8uw==}
-
-  '@material/web@2.5.0':
-    resolution: {integrity: sha512-x2Uovyq8E/Zc1xHXd9s1eBMXF5pMHVAt70pISKd0fL3Ajj4L6zQaQUY/awcfR2RDAMKXC7i4+vr0arv1YaOR/g==}
 
   '@nanostores/persistent@1.3.5':
     resolution: {integrity: sha512-CNdhro3jEzNdPpPImIltnPpDKp5vxYmomHlZI7EMNoAxddImx97djxXDdPd2HIC4UczzUUMk7AMWCfMpFJHUsw==}
@@ -3154,10 +3136,6 @@ snapshots:
 
   '@fontsource-variable/noto-serif@5.3.1': {}
 
-  '@fontsource/jetbrains-mono@5.3.1': {}
-
-  '@fontsource/roboto-flex@5.3.2': {}
-
   '@img/colour@1.1.0': {}
 
   '@img/sharp-darwin-arm64@0.35.6':
@@ -3300,12 +3278,6 @@ snapshots:
   '@material-design-icons/svg@0.14.15': {}
 
   '@material/material-color-utilities@0.4.0': {}
-
-  '@material/web@2.5.0':
-    dependencies:
-      '@lit/context': 1.1.6
-      lit: 3.3.3
-      tslib: 2.8.1
 
   '@nanostores/persistent@1.3.5(nanostores@1.5.5)':
     dependencies:
