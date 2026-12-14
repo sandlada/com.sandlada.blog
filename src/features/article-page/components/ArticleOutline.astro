@@ -9,5 +9,5 @@ const { headings } = Astro.props;
 ---
 
 <mdc-on-this-page>
-    {headings.map((h) => <mdc-on-this-page-item level={h.depth} href={`#${h.slug}`} label={h.text} />)}
+    {headings.map((h) => <mdc-on-this-page-item role="listitem" level={h.depth} href={`#${h.slug}`} label={h.text} />)}
 </mdc-on-this-page>

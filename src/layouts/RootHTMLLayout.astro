@@ -1,5 +1,6 @@
 ---
 import { ClientRouter } from 'astro:transitions';
+import { mapArticleLanguage } from '../features/article-page/model/map-article-language';
 import HtmlFontController from '../shared/components/font/HtmlFontController.astro';
 import '../styles/global.css';
 
@@ -17,18 +18,20 @@ const {
     allowSerif = false,
 } = Astro.props;
 
-const SIMPLIFIED_CHINESE_LANGS = new Set(['zh-Hans', 'zh_Hans', 'zh-CN', 'zh_CN', 'simplified-chinese']);
-const isSimplified = SIMPLIFIED_CHINESE_LANGS.has(lang);
+const normalizedLang = mapArticleLanguage(lang);
+const SIMPLIFIED_CHINESE_LANGS = new Set(['zh-Hans', 'zh-CN']);
+const isSimplified = SIMPLIFIED_CHINESE_LANGS.has(normalizedLang);
 ---
 
 <!doctype html>
 <html
-    lang={lang}
+    lang={normalizedLang}
     data-font-style={font}
     data-allow-serif={allowSerif ? 'true' : undefined}
     data-prefer-simplified={isSimplified ? 'true' : undefined}
 >
     <head>
+        <meta charset="utf-8" />
         <style is:inline>
             :root:not([dark]) {
                 color-scheme: light;
@@ -433,8 +436,8 @@ const isSimplified = SIMPLIFIED_CHINESE_LANGS.has(lang);
 
         <HtmlFontController preferSimplified={isSimplified} />
 
-        <meta lang={lang} />
-        <meta name="language" content={lang} />
+        <meta lang={normalizedLang} />
+        <meta name="language" content={normalizedLang} />
 
         <slot name="before-head" />
         <slot name="head" />

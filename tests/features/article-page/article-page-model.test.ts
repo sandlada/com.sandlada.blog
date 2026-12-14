@@ -5,11 +5,19 @@ import { mapOgLocale } from '../../../src/features/article-page/model/map-og-loc
 import { buildArticleJsonLd } from '../../../src/features/article-page/model/build-article-json-ld'
 
 describe('mapArticleLanguage', () => {
-    it('maps known BCP-47 tags and passes through unknown tags', () => {
-        expect(mapArticleLanguage('zh-Hans')).toBe('simplified-chinese')
-        expect(mapArticleLanguage('zh-Hant')).toBe('traditional-chinese')
-        expect(mapArticleLanguage('en')).toBe('english')
+    it('normalizes underscore locales and legacy language identifiers to valid BCP-47 tags', () => {
+        expect(mapArticleLanguage('zh_Hant')).toBe('zh-Hant')
+        expect(mapArticleLanguage('zh_Hans')).toBe('zh-Hans')
+        expect(mapArticleLanguage('zh_CN')).toBe('zh-CN')
+        expect(mapArticleLanguage('zh_TW')).toBe('zh-TW')
+        expect(mapArticleLanguage('traditional-chinese')).toBe('zh-Hant')
+        expect(mapArticleLanguage('simplified-chinese')).toBe('zh-Hans')
+        expect(mapArticleLanguage('english')).toBe('en')
+        expect(mapArticleLanguage('zh-Hans')).toBe('zh-Hans')
+        expect(mapArticleLanguage('zh-Hant')).toBe('zh-Hant')
+        expect(mapArticleLanguage('en')).toBe('en')
         expect(mapArticleLanguage('ja')).toBe('ja')
+        expect(mapArticleLanguage('   ')).toBe('zh-Hant')
     })
 })
 
