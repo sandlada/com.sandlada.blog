@@ -19,11 +19,16 @@ const { preferSimplified = false } = Astro.props
 
     const w = window as unknown as { __sansScIdleScheduled?: boolean }
 
+    const isSimplifiedPage = () => {
+        const root = document.documentElement
+        return root.dataset.preferSimplified === 'true' || root.lang === 'zh-Hans' || root.lang === 'zh-CN'
+    }
+
     const scheduleIdleSansSc = () => {
         if (w.__sansScIdleScheduled) {
             return
         }
-        if (document.documentElement.dataset.preferSimplified === 'true') {
+        if (isSimplifiedPage()) {
             return
         }
         w.__sansScIdleScheduled = true
@@ -39,5 +44,11 @@ const { preferSimplified = false } = Astro.props
         }
     }
 
-    scheduleIdleSansSc()
+    if (!w.__sansScIdleScheduled) {
+        if (document.readyState === 'complete') {
+            scheduleIdleSansSc()
+        } else {
+            window.addEventListener('load', scheduleIdleSansSc, { once: true })
+        }
+    }
 </script>

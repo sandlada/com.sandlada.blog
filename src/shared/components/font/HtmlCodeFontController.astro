@@ -5,5 +5,41 @@ import googleSansCodeLatinWoff2 from '@fontsource-variable/google-sans-code/file
 ---
 
 <link rel="preload" href={googleSansCodeLatinWoff2} as="font" type="font/woff2" crossorigin />
-<link rel="stylesheet" href={googleSansCodeNormalCss} />
-<link rel="stylesheet" href={googleSansCodeItalicCss} />
+<link
+    rel="stylesheet"
+    href={googleSansCodeNormalCss}
+    media="print"
+    onload={"this.onload=null;this.media='all'"}
+    data-code-font-stylesheet
+/>
+<link
+    rel="stylesheet"
+    href={googleSansCodeItalicCss}
+    media="print"
+    onload={"this.onload=null;this.media='all'"}
+    data-code-font-stylesheet
+/>
+<noscript>
+    <link rel="stylesheet" href={googleSansCodeNormalCss} />
+    <link rel="stylesheet" href={googleSansCodeItalicCss} />
+</noscript>
+
+<script>
+    const w = window as unknown as { __codeFontActivatorBound?: boolean }
+
+    const activateCodeFontStylesheets = () => {
+        const links = document.head.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"][data-code-font-stylesheet][media="print"]')
+        for (const link of links) {
+            link.media = 'all'
+        }
+    }
+
+    if (!w.__codeFontActivatorBound) {
+        w.__codeFontActivatorBound = true
+        document.addEventListener('astro:after-swap', activateCodeFontStylesheets)
+        document.addEventListener('astro:page-load', activateCodeFontStylesheets)
+        if (document.readyState === 'complete') {
+            activateCodeFontStylesheets()
+        }
+    }
+</script>
