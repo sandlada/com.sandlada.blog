@@ -21,8 +21,8 @@ const { src, alt, width = 1280, height = 640 } = Astro.props;
     id="article-cover-image"
     loading="eager"
     fetchpriority="high"
-    widths={[640, 960, 1280]}
-    sizes="(max-width: 839px) 100vw, (max-width: 1199px) calc(100vw - 48px), 1176px"
+    widths={[640, 960, 1080, 1280]}
+    sizes="(max-width: 599px) calc(100vw - 24px), (max-width: 1199px) calc(100vw - 48px), (max-width: 1395px) 1056px, 1176px"
 />
 
 <style>
